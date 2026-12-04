@@ -1,0 +1,416 @@
+import type { Line, MidiChannel, MidiNote, Word } from '../types';
+import { arrangeRows, uid } from './utils';
+
+/* ------------------------------------------------------------------ text */
+
+/**
+ * Characters that only appear when UTF-8 bytes were read as Windows-1252
+ * ("Tiáº¿ng Viá»‡t"), used to score a possible repair.
+ */
+const MOJIBAKE = /Ã|Â|â€|áº|á»|Ä‘|ðŸ|á»|áº/g;
+
+function mojibakeScore(s: string): number {
+  return (s.match(MOJIBAKE) || []).length;
+}
+
+/** Windows-1252 code points in 0x80-0x9F that are not Latin-1. */
+const CP1252_BYTES: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86,
+  0x2021: 0x87, 0x02c6: 0x88, 0x2030: 0x89, 0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c,
+  0x017d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95,
+  0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98, 0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b,
+  0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
+};
+
+/**
+ * Undo "UTF-8 read as Windows-1252": turn the string back into bytes and read
+ * them as UTF-8 again. Only applied when that clearly removes mojibake.
+ */
+export function repairMojibake(s: string): string {
+  if (!s || mojibakeScore(s) === 0) return s;
+  const bytes: number[] = [];
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp <= 0xff) bytes.push(cp);
+    else if (CP1252_BYTES[cp] != null) bytes.push(CP1252_BYTES[cp]);
+    else return s;
+  }
+  try {
+    const fixed = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
+    return mojibakeScore(fixed) < mojibakeScore(s) ? fixed : s;
+  } catch {
+    return s;
+  }
+}
+
+/**
+ * Decode a lyric file / MIDI meta string whose encoding is unknown: BOMs first,
+ * then strict UTF-8, then Windows-1252 with a mojibake repair pass.
+ */
+export function decodeTextBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder('utf-8').decode(bytes.subarray(3));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  }
+  try {
+    // Valid UTF-8 can still be double-encoded (UTF-8 read as Latin-1 once), so
+    // the repair pass runs here too.
+    return repairMojibake(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return repairMojibake(new TextDecoder('windows-1252').decode(bytes));
+  }
+}
+
+/* ----------------------------------------------------------------- parse */
+
+interface RawNote {
+  startTick: number;
+  endTick: number;
+  pitch: number;
+  velocity: number;
+  channel: number;
+  track: number;
+}
+
+interface RawLyric {
+  tick: number;
+  text: string;
+  track: number;
+  kind: number;
+}
+
+export interface ParsedMidi {
+  ticksPerQuarter: number;
+  duration: number;
+  notes: MidiNote[];
+  channels: MidiChannel[];
+  /** Lyric/text meta events in playback order. */
+  lyrics: { time: number; text: string; track: number }[];
+  /** Channel the melody most likely lives on. */
+  defaultChannel: number;
+}
+
+class Reader {
+  readonly data: Uint8Array;
+  pos = 0;
+  constructor(data: Uint8Array) {
+    this.data = data;
+  }
+  more(): boolean {
+    return this.pos < this.data.length;
+  }
+  u8(): number {
+    if (this.pos >= this.data.length) throw new Error('truncated MIDI');
+    return this.data[this.pos++];
+  }
+  u16(): number {
+    return (this.u8() << 8) | this.u8();
+  }
+  u32(): number {
+    return ((this.u8() << 24) | (this.u8() << 16) | (this.u8() << 8) | this.u8()) >>> 0;
+  }
+  bytes(n: number): Uint8Array {
+    if (this.pos + n > this.data.length) throw new Error('truncated MIDI');
+    const slice = this.data.subarray(this.pos, this.pos + n);
+    this.pos += n;
+    return slice;
+  }
+  vlq(): number {
+    let value = 0;
+    for (let i = 0; i < 4; i++) {
+      const b = this.u8();
+      value = (value << 7) | (b & 0x7f);
+      if ((b & 0x80) === 0) return value >>> 0;
+    }
+    return value >>> 0;
+  }
+}
+
+const ascii = (b: Uint8Array) => String.fromCharCode(...b);
+
+/** Parse a Standard MIDI File (.mid) or karaoke MIDI (.kar). */
+export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
+  const data = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const r = new Reader(data);
+  if (ascii(r.bytes(4)) !== 'MThd') throw new Error('Not a MIDI file');
+  const headerLen = r.u32();
+  const division = (() => {
+    r.u16(); // format
+    r.u16(); // track count
+    return r.u16();
+  })();
+  r.pos = 8 + headerLen;
+
+  const smpte = (division & 0x8000) !== 0;
+  const fps = smpte ? 256 - (division >> 8) : 0;
+  const ticksPerFrame = smpte ? division & 0xff : 0;
+  const ticksPerQuarter = smpte ? 0 : division || 480;
+  const ticksPerSecond = smpte ? Math.max(1, fps * ticksPerFrame) : 0;
+
+  const tempos: { tick: number; usPerQuarter: number }[] = [];
+  const rawNotes: RawNote[] = [];
+  const rawLyrics: RawLyric[] = [];
+  const trackNames: string[] = [];
+  const trackChannels: Set<number>[] = [];
+  const programs = new Array<number>(16).fill(0);
+  const programTracks: Set<number>[] = Array.from({ length: 16 }, () => new Set<number>());
+  const lyricTracks = new Set<number>();
+
+  let trackIndex = 0;
+  while (r.more()) {
+    if (r.pos + 8 > data.length) break;
+    const id = ascii(r.bytes(4));
+    const len = r.u32();
+    const end = Math.min(data.length, r.pos + len);
+    if (id !== 'MTrk') {
+      r.pos = end;
+      continue;
+    }
+    const t = trackIndex++;
+    const channels = new Set<number>();
+    trackChannels[t] = channels;
+    trackNames[t] = '';
+    let tick = 0;
+    let status = 0;
+    const open = new Map<string, { tick: number; velocity: number }>();
+
+    while (r.pos < end) {
+      tick += r.vlq();
+      if (r.pos >= end) break;
+      let byte = r.u8();
+      if (byte < 0x80) {
+        // Running status: the byte was the first data byte.
+        r.pos--;
+        byte = status;
+      } else {
+        status = byte;
+      }
+      if (byte === 0xff) {
+        const type = r.u8();
+        const mlen = r.vlq();
+        const payload = r.bytes(Math.min(mlen, end - r.pos));
+        if (type === 0x51 && payload.length >= 3) {
+          tempos.push({ tick, usPerQuarter: (payload[0] << 16) | (payload[1] << 8) | payload[2] });
+        } else if ((type === 0x01 || type === 0x05) && payload.length) {
+          const text = decodeTextBytes(payload).replace(/\u0000+$/, '');
+          if (text.trim()) rawLyrics.push({ tick, text, track: t, kind: type });
+          if (type === 0x05) lyricTracks.add(t);
+        } else if (type === 0x03 && payload.length) {
+          trackNames[t] = decodeTextBytes(payload).replace(/\u0000+$/, '').trim();
+        }
+      } else if (byte === 0xf0 || byte === 0xf7) {
+        const slen = r.vlq();
+        r.pos += Math.min(slen, end - r.pos);
+      } else if (byte >= 0xf1) {
+        break; // stray system message: stop this track rather than guess lengths
+      } else {
+        const type = byte & 0xf0;
+        const channel = byte & 0x0f;
+        if (type === 0x80 || type === 0x90) {
+          const pitch = r.u8();
+          const velocity = r.u8();
+          const key = `${channel}:${pitch}`;
+          if (type === 0x90 && velocity > 0) {
+            channels.add(channel);
+            open.set(key, { tick, velocity });
+          } else {
+            const note = open.get(key);
+            if (note) {
+              open.delete(key);
+              rawNotes.push({
+                startTick: note.tick,
+                endTick: Math.max(note.tick + 1, tick),
+                pitch,
+                velocity: note.velocity,
+                channel,
+                track: t,
+              });
+            }
+          }
+        } else if (type === 0xc0) {
+          const program = r.u8();
+          programs[channel] = program;
+          programTracks[channel].add(t);
+        } else if (type === 0xd0) {
+          r.u8();
+        } else {
+          r.pos += 2;
+        }
+      }
+    }
+    // A note still held when the track ends stops at the last tick.
+    for (const [key, note] of open) {
+      const [channel, pitch] = key.split(':').map(Number);
+      rawNotes.push({
+        startTick: note.tick,
+        endTick: Math.max(note.tick + 1, tick),
+        pitch,
+        velocity: note.velocity,
+        channel,
+        track: t,
+      });
+    }
+    r.pos = end;
+  }
+
+  /* tempo map -------------------------------------------------------- */
+
+  if (!tempos.length) tempos.push({ tick: 0, usPerQuarter: 500000 });
+  tempos.sort((a, b) => a.tick - b.tick);
+  const segments = [{ tick: tempos[0].tick, second: 0, usPerQuarter: tempos[0].usPerQuarter }];
+  for (let i = 1; i < tempos.length; i++) {
+    const prev = segments[segments.length - 1];
+    const gap = tempos[i].tick - prev.tick;
+    segments.push({
+      tick: tempos[i].tick,
+      second: prev.second + (gap * prev.usPerQuarter) / (1e6 * ticksPerQuarter),
+      usPerQuarter: tempos[i].usPerQuarter,
+    });
+  }
+  const tickToSec = (tick: number): number => {
+    if (smpte) return tick / ticksPerSecond;
+    let seg = segments[0];
+    for (const s of segments) if (s.tick <= tick) seg = s;
+    return seg.second + ((tick - seg.tick) * seg.usPerQuarter) / (1e6 * ticksPerQuarter);
+  };
+
+  /* notes and channels ----------------------------------------------- */
+
+  const notes: MidiNote[] = rawNotes
+    .map((n) => {
+      const start = tickToSec(n.startTick);
+      const end = Math.max(start + 0.04, tickToSec(n.endTick));
+      return { start, end, pitch: n.pitch, channel: n.channel, velocity: n.velocity };
+    })
+    .sort((a, b) => a.start - b.start);
+  const duration = notes.reduce((max, n) => Math.max(max, n.end), 0);
+
+  const channelTrackName = new Map<number, string>();
+  for (const n of rawNotes) {
+    if (!channelTrackName.has(n.channel) && trackNames[n.track]) {
+      channelTrackName.set(n.channel, trackNames[n.track]);
+    }
+  }
+  const counts = new Map<number, number>();
+  for (const n of notes) counts.set(n.channel, (counts.get(n.channel) || 0) + 1);
+  const channels: MidiChannel[] = [...counts.entries()]
+    .map(([channel, noteCount]) => ({
+      channel,
+      notes: noteCount,
+      name: channelTrackName.get(channel) || `${['Piano', 'Chromatic', 'Organ', 'Guitar', 'Bass', 'Strings', 'Ensemble', 'Brass', 'Reed', 'Pipe', 'Synth Lead', 'Synth Pad', 'Synth FX', 'Ethnic', 'Percussive', 'Sound FX'][Math.floor(programs[channel] / 8)] || 'Channel'} ${channel + 1}`,
+      program: programs[channel],
+    }))
+    .sort((a, b) => b.notes - a.notes);
+
+  // The melody is normally the busiest melodic channel; drums (channel 10)
+  // and near-silent channels are poor defaults.
+  const lyricChannel = (() => {
+    for (const n of rawNotes) if (lyricTracks.has(n.track)) return n.channel;
+    return null;
+  })();
+  const melodic = channels.filter((c) => c.channel !== 9);
+  const defaultChannel =
+    lyricChannel != null && counts.has(lyricChannel) && lyricChannel !== 9
+      ? lyricChannel
+      : (melodic[0] ?? channels[0])?.channel ?? 0;
+
+  const lyricKindPreferred = rawLyrics.some((l) => l.kind === 0x05);
+  const lyrics = rawLyrics
+    .filter((l) => !lyricKindPreferred || l.kind === 0x05)
+    .sort((a, b) => a.tick - b.tick || a.track - b.track)
+    .map((l) => ({ time: tickToSec(l.tick), text: l.text, track: l.track }));
+
+  return { ticksPerQuarter, duration, notes, channels, lyrics, defaultChannel };
+}
+
+/* --------------------------------------------------------------- lyrics */
+
+interface Syllable {
+  text: string;
+  start: number;
+  /** True when this syllable continues the previous one without a space. */
+  glue: boolean;
+}
+
+function splitLyricTokens(events: { time: number; text: string }[]): (Syllable | 'break')[] {
+  const tokens: (Syllable | 'break')[] = [];
+  for (const ev of events) {
+    const clean = ev.text.replace(/\u0000/g, '');
+    if (!clean) continue;
+    // KAR: "\" (and real newlines) end a line, "/" separates syllables.
+    const parts = clean.replace(/\\/g, '\n').replace(/\r\n?/g, '\n').split('\n');
+    parts.forEach((part, partIndex) => {
+      if (partIndex > 0) tokens.push('break');
+      part.split('/').forEach((chunk, chunkIndex) => {
+        const text = chunk.replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        tokens.push({ text, start: ev.time, glue: chunkIndex > 0 });
+      });
+    });
+  }
+  return tokens;
+}
+
+/**
+ * Turn KAR lyric meta events into timed lyric lines, wrapping long lines at
+ * word boundaries because many .kar files never send a line break.
+ */
+export function midiLyricsToLines(
+  events: { time: number; text: string }[],
+  maxChars = 42,
+): Line[] {
+  const tokens = splitLyricTokens(events);
+
+  // Group syllables into lines: explicit breaks first, then a width limit.
+  const groups: Syllable[][] = [];
+  let current: Syllable[] = [];
+  const flush = () => {
+    if (current.length) groups.push(current);
+    current = [];
+  };
+  for (const token of tokens) {
+    if (token === 'break') {
+      flush();
+      continue;
+    }
+    // Wrap before the word that would overflow, so lines stay under maxChars.
+    const width = current.reduce((n, s) => n + s.text.length + (s.glue ? 0 : 1), 0);
+    const extra = token.text.length + (token.glue ? 0 : 1);
+    if (current.length > 0 && width + extra > maxChars) flush();
+    current.push(token);
+  }
+  flush();
+
+  const lines: Line[] = [];
+  for (let gi = 0; gi < groups.length; gi++) {
+    const group = groups[gi];
+    let text = '';
+    for (const syl of group) text += (text && !syl.glue ? ' ' : '') + syl.text;
+    if (!text.trim()) continue;
+
+    const start = group[0].start;
+    let end = group[group.length - 1].start + 0.6;
+    const nextStart = groups[gi + 1]?.[0]?.start;
+    if (nextStart != null && nextStart > start + 0.15) end = Math.min(nextStart - 0.02, start + 8);
+    if (end <= start) end = start + 0.6;
+
+    const words: Word[] = group.map((syl, i) => {
+      const wStart = Math.max(start, syl.start);
+      const wEnd = i + 1 < group.length ? Math.max(wStart + 0.05, group[i + 1].start) : Math.max(wStart + 0.1, end);
+      return { text: syl.text, start: wStart, end: wEnd };
+    });
+
+    lines.push({ id: uid(), start, end, text: text.replace(/\s+/g, ' ').trim(), words: words.length > 1 ? words : [] });
+  }
+  return arrangeRows(lines);
+}
+
+/** True when a lyric event stream is present in the file. */
+export function midiHasLyrics(song: ParsedMidi): boolean {
+  return song.lyrics.some((l) => l.text.trim().length > 0);
+}

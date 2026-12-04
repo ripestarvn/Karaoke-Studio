@@ -1,0 +1,406 @@
+import {
+  resolveRowStyle,
+  rowOf,
+  type Align,
+  type BackgroundMedia,
+  type FillMode,
+  type Line,
+  type LyricRow,
+  type Project,
+  type Style,
+} from '../types';
+
+interface CharBox {
+  ch: string;
+  w: number;
+  /** Advance to the next glyph: glyph width plus tracking. */
+  adv: number;
+  start: number;
+  end: number;
+}
+
+let checker: HTMLCanvasElement | null = null;
+
+function checkerPattern(): CanvasPattern | null {
+  if (typeof document === 'undefined') return null;
+  if (!checker) {
+    const size = 16;
+    const c = document.createElement('canvas');
+    c.width = size * 2;
+    c.height = size * 2;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#3a3a3a';
+    g.fillRect(0, 0, size * 2, size * 2);
+    g.fillStyle = '#454545';
+    g.fillRect(0, 0, size, size);
+    g.fillRect(size, size, size, size);
+    checker = c;
+  }
+  const tmp = document.createElement('canvas').getContext('2d');
+  return tmp ? tmp.createPattern(checker, 'repeat') : null;
+}
+
+function drawCover(ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVideoElement, w: number, h: number): void {
+  const isVideo = el instanceof HTMLVideoElement;
+  const iw = isVideo ? (el as HTMLVideoElement).videoWidth : (el as HTMLImageElement).naturalWidth;
+  const ih = isVideo ? (el as HTMLVideoElement).videoHeight : (el as HTMLImageElement).naturalHeight;
+  if (!iw || !ih) return;
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  ctx.drawImage(el, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+
+export function backgroundReady(bg: BackgroundMedia): boolean {
+  if (bg.kind === 'image') return !!bg.image && bg.image.complete && bg.image.naturalWidth > 0;
+  if (bg.kind === 'video') return !!bg.video && bg.video.readyState >= 2;
+  return false;
+}
+
+/* ------------------------------------------------------------- text layout */
+
+function fontString(style: Style, size: number): string {
+  return `${style.fontWeight} ${size}px "${style.fontFamily}", "Segoe UI", Arial, sans-serif`;
+}
+
+function layoutChars(
+  ctx: CanvasRenderingContext2D,
+  line: Line,
+  style: Style,
+  fontSize: number,
+  tracking: number,
+): { chars: CharBox[]; total: number } {
+  ctx.font = fontString(style, fontSize);
+  const chars: CharBox[] = [];
+  const spaceW = ctx.measureText(' ').width;
+  const push = (ch: string, w: number, start: number, end: number) =>
+    chars.push({ ch, w, adv: w + tracking, start, end });
+
+  if (line.words.length > 1) {
+    line.words.forEach((word, wi) => {
+      const start = Number.isFinite(word.start) ? word.start : line.start;
+      const end = Math.max(start + 0.02, Number.isFinite(word.end) ? word.end : start + 0.3);
+      const glyphs = Array.from(word.text);
+      const step = (end - start) / Math.max(1, glyphs.length);
+      glyphs.forEach((ch, gi) => {
+        push(ch, ctx.measureText(ch).width, start + step * gi, start + step * (gi + 1));
+      });
+      if (wi < line.words.length - 1) push(' ', spaceW, end, end);
+    });
+  } else {
+    const glyphs = Array.from(line.text);
+    const dur = Math.max(0.05, line.end - line.start);
+    const step = dur / Math.max(1, glyphs.length);
+    glyphs.forEach((ch, i) => {
+      push(
+        ch,
+        ch === ' ' ? spaceW : ctx.measureText(ch).width,
+        line.start + step * i,
+        line.start + step * (i + 1),
+      );
+    });
+  }
+  // The last glyph has no trailing gap, so its tracking must not widen the line.
+  const total = chars.length ? Math.max(0, chars.reduce((sum, c) => sum + c.adv, 0) - tracking) : 0;
+  return { chars, total };
+}
+
+/** Fill paint for one text layer: solid colour, or a gradient across the line. */
+function textPaint(
+  ctx: CanvasRenderingContext2D,
+  style: Style,
+  from: string,
+  to: string,
+  mode: FillMode,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): string | CanvasGradient {
+  if (mode === 'solid') return from;
+  const cx = x + w / 2;
+  if (mode === 'radial') {
+    const radius = Math.max(1, Math.max(w, h) / 2);
+    const g = ctx.createRadialGradient(cx, y, 0, cx, y, radius);
+    g.addColorStop(0, from);
+    g.addColorStop(1, to);
+    return g;
+  }
+  const angle = ((style.gradientAngle || 0) * Math.PI) / 180;
+  const half = (Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * h) / 2 || 1;
+  const dx = Math.cos(angle) * half;
+  const dy = Math.sin(angle) * half;
+  const g = ctx.createLinearGradient(cx - dx, y - dy, cx + dx, y + dy);
+  g.addColorStop(0, from);
+  g.addColorStop(1, to);
+  return g;
+}
+
+function paint(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fill: string | CanvasGradient,
+  style: Style,
+  shadow: boolean,
+): void {
+  if (shadow && style.shadowEnabled) {
+    ctx.shadowColor = style.shadowColor;
+    ctx.shadowBlur = style.shadowBlur;
+    ctx.shadowOffsetX = style.shadowOffsetX;
+    ctx.shadowOffsetY = style.shadowOffsetY;
+  } else {
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  }
+  if (style.strokeEnabled && style.strokeWidth > 0) {
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.lineWidth = style.strokeWidth * 2;
+    ctx.strokeStyle = style.strokeColor;
+    ctx.strokeText(text, x, y);
+  }
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+function drawLine(
+  ctx: CanvasRenderingContext2D,
+  line: Line,
+  time: number,
+  style: Style,
+  opts: { alpha: number; scale: number; y: number; karaoke: boolean; align: Align; x: number },
+): void {
+  const text = line.text;
+  if (!text.trim()) return;
+
+  // Each row may hug a different edge, so only the room on its own side counts.
+  const margin = style.width * 0.03;
+  const maxW =
+    opts.align === 'left'
+      ? style.width - opts.x - margin
+      : opts.align === 'right'
+        ? opts.x - margin
+        : Math.min(opts.x, style.width - opts.x) * 2 - margin * 2;
+  // Tracking is set in px at the base font size, so it shrinks with the line.
+  const trackingAt = (size: number) => (style.tracking || 0) * (size / Math.max(1, style.fontSize));
+  let fontSize = style.fontSize * opts.scale;
+  let layout = layoutChars(ctx, line, style, fontSize, trackingAt(fontSize));
+  if (layout.total > maxW && layout.total > 0) {
+    fontSize = Math.max(8, fontSize * ((maxW / layout.total) * 0.99));
+    layout = layoutChars(ctx, line, style, fontSize, trackingAt(fontSize));
+  }
+  if (!layout.chars.length) return;
+
+  const { chars, total } = layout;
+  const track = trackingAt(fontSize);
+  const anchor = opts.x;
+  const x0 = opts.align === 'left' ? anchor : opts.align === 'right' ? anchor - total : anchor - total / 2;
+
+  // Fade / Roll / Zoom: the fade times also drive the movement.
+  const anim = style.transition ?? 'fade';
+  const fadeIn = anim === 'none' ? 0 : style.fadeIn / 1000;
+  const fadeOut = anim === 'none' ? 0 : style.fadeOut / 1000;
+  let alpha = opts.alpha;
+  let moveY = 0;
+  let animScale = 1;
+  if (opts.karaoke) {
+    const pIn = fadeIn > 0 ? Math.max(0, Math.min(1, (time - line.start) / fadeIn)) : 1;
+    const pOut = fadeOut > 0 ? Math.max(0, Math.min(1, (line.end - time) / fadeOut)) : 1;
+    alpha *= pIn * pOut;
+    if (anim === 'roll') moveY = (1 - pIn) * fontSize * 0.55 - (1 - pOut) * fontSize * 0.55;
+    else if (anim === 'zoom') animScale = 0.84 + 0.16 * Math.min(pIn, pOut);
+  }
+  alpha = Math.max(0, Math.min(1, alpha));
+  if (alpha <= 0.004) return;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = fontString(style, fontSize);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  const baseY = opts.y + moveY;
+  if (animScale !== 1) {
+    const cx = x0 + total / 2;
+    ctx.translate(cx, baseY);
+    ctx.scale(animScale, animScale);
+    ctx.translate(-cx, -baseY);
+  }
+
+  // Gradients are created here so they share the text's coordinate space.
+  const baseFill = textPaint(ctx, style, style.baseColor, style.baseColor2, style.baseFill, x0, baseY, total, fontSize);
+  const litFill = textPaint(
+    ctx,
+    style,
+    style.highlightColor,
+    style.highlightColor2,
+    style.highlightFill,
+    x0,
+    baseY,
+    total,
+    fontSize,
+  );
+
+  if (track === 0) {
+    paint(ctx, text, x0, baseY, baseFill, style, true);
+  } else {
+    let gx = x0;
+    for (const c of chars) {
+      paint(ctx, c.ch, gx, baseY, baseFill, style, true);
+      gx += c.adv;
+    }
+  }
+
+  // Karaoke sweep
+  if (opts.karaoke && style.karaokeMode !== 'none' && time >= line.start) {
+    let sweep = 0;
+    for (const c of chars) {
+      if (time >= c.end) {
+        sweep += c.adv;
+        continue;
+      }
+      if (time > c.start) {
+        const p = style.karaokeMode === 'word' ? 0 : (time - c.start) / Math.max(0.001, c.end - c.start);
+        sweep += c.adv * Math.min(1, Math.max(0, p));
+      }
+      break;
+    }
+    if (sweep > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0 - 4, baseY - fontSize, sweep + 4, fontSize * 2);
+      ctx.clip();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      if (track === 0) {
+        paint(ctx, text, x0, baseY, litFill, style, false);
+      } else {
+        let gx = x0;
+        for (const c of chars) {
+          paint(ctx, c.ch, gx, baseY, litFill, style, false);
+          gx += c.adv;
+        }
+      }
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+export interface DrawOptions {
+  checker?: boolean;
+  /** Used by the exporter to render pure background instead of transparency. */
+  solid?: boolean;
+}
+
+export function drawFrame(
+  ctx: CanvasRenderingContext2D,
+  project: Project,
+  bg: BackgroundMedia,
+  time: number,
+  opts: DrawOptions = {},
+): void {
+  const style = project.style;
+  const { width, height } = style;
+  // Delay Time: the lyrics run `delay` ms behind the audio.
+  const t = time - (style.delay || 0) / 1000;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  if (backgroundReady(bg) && bg.kind === 'image' && bg.image) {
+    drawCover(ctx, bg.image, width, height);
+  } else if (backgroundReady(bg) && bg.kind === 'video' && bg.video) {
+    drawCover(ctx, bg.video, width, height);
+  } else if (opts.checker) {
+    const pat = checkerPattern();
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      ctx.fillStyle = '#3a3a3a';
+      ctx.fillRect(0, 0, width, height);
+    }
+  } else {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  if (style.bgDim > 0) {
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, Math.max(0, style.bgDim))})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Two rows: each one can hold its own line, so a second vocal that starts
+  // before the previous line ends stays on screen instead of replacing it.
+  const rowLayout = (row: LyricRow): { align: Align; x: number; y: number } => {
+    const own = style.rows?.[row];
+    return {
+      align: own?.align ?? style.align,
+      x: own?.x ?? style.posX,
+      y: own?.y ?? style.posY + row * style.fontSize * style.lineGap,
+    };
+  };
+  const activeIn: (Line | null)[] = [null, null];
+  for (const l of project.lines) {
+    if (t >= l.start && t < l.end) activeIn[rowOf(l)] = l;
+  }
+  // Soonest line on a row that starts at/after `from` (array order is not time order).
+  const nextIn = (row: number, from: number): Line | undefined => {
+    let best: Line | undefined;
+    for (const l of project.lines) {
+      if (rowOf(l) !== row || l.start < from - 0.001) continue;
+      if (!best || l.start < best.start) best = l;
+    }
+    return best;
+  };
+  const dim = (line: Line, row: LyricRow) => {
+    const place = rowLayout(row);
+    drawLine(ctx, line, t, resolveRowStyle(style, row), {
+      alpha: style.nextOpacity,
+      scale: style.nextScale,
+      y: place.y,
+      karaoke: false,
+      align: place.align,
+      x: place.x,
+    });
+  };
+  // A row can hold only one line: an active line wins over a preview, and a
+  // preview is never painted twice on the same baseline.
+  const filled: boolean[] = [false, false];
+  for (const row of [0, 1] as const) {
+    const active = activeIn[row];
+    if (active) {
+      const place = rowLayout(row);
+      drawLine(ctx, active, t, resolveRowStyle(style, row), {
+        alpha: 1,
+        scale: 1,
+        y: place.y,
+        karaoke: true,
+        align: place.align,
+        x: place.x,
+      });
+      filled[row] = true;
+      continue;
+    }
+    if (!style.showNext) continue;
+    const upcoming = nextIn(row, t);
+    if (upcoming) {
+      dim(upcoming, row);
+      filled[row] = true;
+    }
+  }
+  // First row singing while the second is free: preview what comes next there,
+  // the way a two-row subtitle layout does.
+  const first = activeIn[0];
+  if (style.showNext && first && !activeIn[1] && !filled[1]) {
+    const upcoming = nextIn(0, first.end);
+    if (upcoming) dim(upcoming, 1);
+  }
+
+  ctx.restore();
+}

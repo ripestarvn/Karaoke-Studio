@@ -1,5 +1,5 @@
 // Electron shell: runs the same UI as the browser build, fully offline.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -613,6 +613,17 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // YouTube's embedded player refuses file:// pages with player error 153
+  // because they send no HTTP Referer. Supply one so the preview can start
+  // (Google documents this as "Provide a HTTP Referer header to enable video
+  // playback"). Downloads stay ad-free: they come from yt-dlp, not the embed.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.googlevideo.com/*'] },
+    (details, callback) => {
+      details.requestHeaders['Referer'] = 'https://www.youtube.com/';
+      callback({ requestHeaders: details.requestHeaders });
+    },
+  );
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

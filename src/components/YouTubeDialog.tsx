@@ -238,7 +238,7 @@ export function YouTubeDialog({
                     <iframe
                       key={selected.id}
                       title={selected.title}
-                      src={`https://www.youtube-nocookie.com/embed/${selected.id}?rel=0`}
+                      src={`https://www.youtube.com/embed/${selected.id}?rel=0`}
                       allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
                       allowFullScreen
                     />

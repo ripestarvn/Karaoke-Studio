@@ -49,6 +49,7 @@ export function YouTubeDialog({
   const [job, setJob] = useState<{ id: string; percent: number; status: string } | null>(null);
   const [done, setDone] = useState<YtDone | null>(null);
   const [using, setUsing] = useState(false);
+  const [embedOrigin, setEmbedOrigin] = useState('');
   const jobRef = useRef<string>('');
   const searchInput = useRef<HTMLInputElement>(null);
 
@@ -56,6 +57,9 @@ export function YouTubeDialog({
     searchInput.current?.focus();
     if (!bridge) return;
     void bridge.probe().then(setProbe);
+    void bridge.embedOrigin().then((result) => {
+      if (result.ok && result.origin) setEmbedOrigin(result.origin);
+    });
     const offProgress = bridge.onProgress((payload) => {
       if (payload.jobId !== jobRef.current) return;
       setJob({ id: payload.jobId, percent: payload.percent, status: payload.status });
@@ -238,8 +242,13 @@ export function YouTubeDialog({
                     <iframe
                       key={selected.id}
                       title={selected.title}
-                      src={`https://www.youtube.com/embed/${selected.id}?rel=0`}
+                      src={
+                        embedOrigin
+                          ? `${embedOrigin}/youtube/${selected.id}`
+                          : `https://www.youtube.com/embed/${selected.id}?rel=0`
+                      }
                       allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+                      referrerPolicy="strict-origin-when-cross-origin"
                       allowFullScreen
                     />
                   </div>

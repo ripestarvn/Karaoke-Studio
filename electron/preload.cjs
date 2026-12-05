@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('karaokeSoundfont', {
 // YouTube: search / browse and download audio or video with yt-dlp.
 contextBridge.exposeInMainWorld('karaokeYtdlp', {
   probe: () => ipcRenderer.invoke('ytdlp:probe'),
+  embedOrigin: () => ipcRenderer.invoke('embed:origin'),
   choose: () => ipcRenderer.invoke('ytdlp:choose'),
   search: (options) => ipcRenderer.invoke('ytdlp:search', options),
   download: (options) => ipcRenderer.invoke('ytdlp:download', options),

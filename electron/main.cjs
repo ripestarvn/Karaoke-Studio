@@ -2,6 +2,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 
@@ -61,6 +62,62 @@ ipcMain.handle('soundfont:load', () => {
 });
 
 /* --------------------------------------------------------------- YouTube */
+
+/**
+ * YouTube's player refuses pages without a real HTTP(S) origin. The renderer
+ * loads from file:// (origin "null"), so the preview is wrapped in one small
+ * loopback page: that page sends a Referer and can pass a matching ?origin=
+ * parameter, which is what the player checks (errors 153 and 152 otherwise).
+ */
+let embedHostPromise = null;
+
+function embedHost() {
+  if (embedHostPromise) return embedHostPromise;
+  embedHostPromise = new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const host = `http://${req.headers.host || ''}`;
+      const match = /^\/youtube\/([A-Za-z0-9_-]{11})$/.exec(String(req.url || '').split('?')[0]);
+      if (req.method !== 'GET' || !match || !/^127\.0\.0\.1:/.test(req.headers.host || '')) {
+        res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+        res.end('Not found');
+        return;
+      }
+      const id = match[1];
+      const src = `https://www.youtube.com/embed/${id}?rel=0&origin=${encodeURIComponent(host)}`;
+      const html = `<!doctype html><html><head><meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body{margin:0;height:100%;background:#000}iframe{border:0;display:block;width:100%;height:100%}</style>
+</head><body><iframe src="${src}" title="YouTube preview"
+allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen
+referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>`;
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy':
+          "default-src 'none'; style-src 'unsafe-inline'; frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+      });
+      res.end(html);
+    });
+    server.once('error', (err) => {
+      embedHostPromise = null;
+      reject(err);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({ origin: `http://127.0.0.1:${port}` });
+    });
+  });
+  return embedHostPromise;
+}
+
+ipcMain.handle('embed:origin', async () => {
+  try {
+    const { origin } = await embedHost();
+    return { ok: true, origin };
+  } catch (e) {
+    return { ok: false, error: `Cannot start the preview server: ${e.message}` };
+  }
+});
 
 /** Find an executable on PATH (Windows resolves PATHEXT, since spawn needs the real file). */
 function findExecutable(name) {
@@ -614,13 +671,16 @@ function createWindow() {
 
 app.whenReady().then(() => {
   // YouTube's embedded player refuses file:// pages with player error 153
-  // because they send no HTTP Referer. Supply one so the preview can start
-  // (Google documents this as "Provide a HTTP Referer header to enable video
-  // playback"). Downloads stay ad-free: they come from yt-dlp, not the embed.
+  // because they send no HTTP Referer, and rejects a stamped Referer that does
+  // not match the page origin (error 152). Only fill in a missing one; the
+  // loopback preview page supplies its own matching Referer. Downloads stay
+  // ad-free: they come from yt-dlp, not the embed.
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.googlevideo.com/*'] },
     (details, callback) => {
-      details.requestHeaders['Referer'] = 'https://www.youtube.com/';
+      const headers = details.requestHeaders;
+      const hasReferer = Object.keys(headers).some((name) => name.toLowerCase() === 'referer' && headers[name]);
+      if (!hasReferer) headers['Referer'] = 'https://www.youtube.com/';
       callback({ requestHeaders: details.requestHeaders });
     },
   );

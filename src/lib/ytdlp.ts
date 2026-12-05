@@ -40,6 +40,8 @@ export interface YtDownloadOptions {
 
 interface YtdlpBridge {
   probe: () => Promise<YtProbe>;
+  /** Loopback origin whose page can embed the YouTube player (null in a browser). */
+  embedOrigin: () => Promise<{ ok: boolean; origin?: string; error?: string }>;
   choose: () => Promise<{ ok: boolean; binary?: string; canceled?: boolean }>;
   search: (options: { query: string; count?: number }) => Promise<{ ok: boolean; items?: YtEntry[]; error?: string }>;
   download: (options: YtDownloadOptions) => Promise<{ ok: boolean; jobId?: string; error?: string }>;

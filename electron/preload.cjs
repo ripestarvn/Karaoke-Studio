@@ -35,3 +35,22 @@ contextBridge.exposeInMainWorld('karaokeYtdlp', {
     return () => ipcRenderer.removeListener('ytdlp:done', handler);
   },
 });
+
+// Stem separation: MDX-Net models installed by Ultimate Vocal Remover.
+contextBridge.exposeInMainWorld('karaokeStems', {
+  probe: () => ipcRenderer.invoke('stems:probe'),
+  choose: () => ipcRenderer.invoke('stems:choose'),
+  start: (options) => ipcRenderer.invoke('stems:start', options),
+  cancel: (jobId) => ipcRenderer.invoke('stems:cancel', jobId),
+  reveal: (file) => ipcRenderer.invoke('ytdlp:reveal', file),
+  onProgress: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('stems:progress', handler);
+    return () => ipcRenderer.removeListener('stems:progress', handler);
+  },
+  onDone: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('stems:done', handler);
+    return () => ipcRenderer.removeListener('stems:done', handler);
+  },
+});

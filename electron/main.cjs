@@ -497,6 +497,256 @@ ipcMain.handle('ytdlp:reveal', async (_event, file) => {
   }
 });
 
+/* --------------------------------------------------------------- stems */
+
+/**
+ * Stem separation with the MDX-Net models that ship with Ultimate Vocal
+ * Remover. The models stay where the user installed them; nothing is bundled.
+ */
+const stemSettingsFile = () => path.join(app.getPath('userData'), 'stems.json');
+
+function readStemSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(stemSettingsFile(), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStemSettings(patch) {
+  try {
+    const next = { ...readStemSettings(), ...patch };
+    fs.mkdirSync(path.dirname(stemSettingsFile()), { recursive: true });
+    fs.writeFileSync(stemSettingsFile(), JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    /* a lost setting only costs one file dialog */
+  }
+}
+
+function stemModelDirs() {
+  const local = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || os.homedir(), 'AppData', 'Local');
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  return [local, programFiles, programFilesX86].map((root) =>
+    path.join(root, root === local ? path.join('Programs', 'Ultimate Vocal Remover') : 'Ultimate Vocal Remover', 'models', 'MDX_Net_Models'),
+  );
+}
+
+function stemModule() {
+  try {
+    return require('./stems/mdx.cjs');
+  } catch (e) {
+    return { error: `Stem separation is unavailable in this build: ${e.message}` };
+  }
+}
+
+/** Every .onnx model this build can run, from UVR's model folders. */
+function findStemModels() {
+  const stems = stemModule();
+  const models = [];
+  const dirs = [];
+  for (const dir of stemModelDirs()) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      dirs.push(dir);
+      for (const name of fs.readdirSync(dir)) {
+        if (!/\.onnx$/i.test(name)) continue;
+        const file = path.join(dir, name);
+        if (!stems.isSupportedModel || !stems.isSupportedModel(file)) continue;
+        models.push({ file, name: stems.modelLabel(file) });
+      }
+    } catch {
+      /* unreadable folder */
+    }
+  }
+  models.sort((a, b) => a.name.localeCompare(b.name));
+  const saved = readStemSettings().customModel;
+  if (saved && fs.existsSync(saved) && !models.some((m) => m.file === saved) && stems.isSupportedModel?.(saved)) {
+    models.push({ file: saved, name: stems.modelLabel(saved) });
+  }
+  return { models, dirs, error: stems.error || '', ffmpeg: ffmpegPath() };
+}
+
+ipcMain.handle('stems:probe', () => {
+  const { models, dirs, error, ffmpeg } = findStemModels();
+  return { ok: !error, models, dirs, error, ffmpeg: !!ffmpeg };
+});
+
+ipcMain.handle('stems:choose', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Select an MDX-Net model (.onnx)',
+    properties: ['openFile'],
+    filters: [{ name: 'MDX-Net model', extensions: ['onnx'] }],
+  });
+  if (canceled || !filePaths[0]) return { ok: false, canceled: true };
+  const stems = stemModule();
+  if (stems.error) return { ok: false, error: stems.error };
+  if (!stems.isSupportedModel(filePaths[0])) {
+    return { ok: false, error: 'This build has settings for UVR-MDX-NET Inst HQ 5 and UVR-MDX-NET Karaoke 2 only.' };
+  }
+  writeStemSettings({ customModel: filePaths[0] });
+  return { ok: true, models: findStemModels().models, file: filePaths[0] };
+});
+
+const stemJobs = new Map();
+let nextStemJobId = 1;
+
+/** Decode any audio to 44.1 kHz stereo float samples with ffmpeg. */
+function decodeAudioFile(binary, file) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(binary, ['-v', 'error', '-i', file, '-f', 'f32le', '-ac', '2', '-ar', '44100', 'pipe:1'], {
+      windowsHide: true,
+    });
+    const chunks = [];
+    let stderr = '';
+    proc.stdout.on('data', (chunk) => chunks.push(chunk));
+    proc.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-4000);
+    });
+    proc.on('error', (error) => reject(new Error(error.message)));
+    proc.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}.`));
+        return;
+      }
+      const raw = Buffer.concat(chunks);
+      const all = new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.length / 4));
+      const frames = Math.floor(all.length / 2);
+      const left = new Float32Array(frames);
+      const right = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        left[i] = all[2 * i];
+        right[i] = all[2 * i + 1];
+      }
+      resolve({ left, right });
+    });
+  });
+}
+
+/** Encode a stem to MP3 next to the other downloads. */
+function encodeStem(binary, stem, outFile) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      binary,
+      ['-y', '-v', 'error', '-f', 'f32le', '-ar', '44100', '-ac', '2', '-i', 'pipe:0', '-c:a', 'libmp3lame', '-b:a', '320k', outFile],
+      { windowsHide: true },
+    );
+    let stderr = '';
+    proc.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-4000);
+    });
+    proc.on('error', (error) => reject(new Error(error.message)));
+    proc.on('close', (code) => {
+      if (code === 0) resolve(outFile);
+      else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}.`));
+    });
+    const frames = stem.left.length;
+    const buffer = Buffer.alloc(frames * 8);
+    const view = new Float32Array(buffer.buffer, buffer.byteOffset, buffer.length / 4);
+    for (let i = 0; i < frames; i++) {
+      view[2 * i] = stem.left[i];
+      view[2 * i + 1] = stem.right[i];
+    }
+    proc.stdin.on('error', () => {
+      /* reported through the exit code */
+    });
+    proc.stdin.end(buffer);
+  });
+}
+
+ipcMain.handle('stems:start', async (event, opts) => {
+  const stems = stemModule();
+  if (stems.error) return { ok: false, error: stems.error };
+  const binary = ffmpegPath();
+  if (!binary) return { ok: false, error: 'This build has no ffmpeg binary.' };
+  const modelFile = String(opts?.modelFile || '');
+  if (!modelFile || !fs.existsSync(modelFile)) return { ok: false, error: 'Pick a separator model first.' };
+  if (!stems.isSupportedModel(modelFile)) return { ok: false, error: 'That model is not supported by this build.' };
+
+  const dataUrl = String(opts?.audio || '');
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return { ok: false, error: 'Load an audio track first.' };
+  const inputName = String(opts?.name || 'audio.mp3');
+  const ext = (path.extname(inputName) || '.mp3').replace(/[^.a-z0-9]/gi, '');
+  const token = `karaoke-stems-${Date.now().toString(36)}`;
+  const tempFile = path.join(os.tmpdir(), `${token}${ext}`);
+  try {
+    fs.writeFileSync(tempFile, Buffer.from(dataUrl.slice(comma + 1), 'base64'));
+  } catch (e) {
+    return { ok: false, error: `Cannot read that audio: ${e.message}` };
+  }
+
+  const jobId = String(nextStemJobId++);
+  const job = { canceled: false };
+  stemJobs.set(jobId, job);
+  const send = (channel, payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
+  };
+
+  void (async () => {
+    try {
+      send('stems:progress', { jobId, percent: 2, stage: 'Reading audio…' });
+      const audio = await decodeAudioFile(binary, tempFile);
+      if (!audio.left.length) throw new Error('That file has no audio at 44.1 kHz.');
+
+      send('stems:progress', { jobId, percent: 5, stage: `Separating with ${stems.modelLabel(modelFile)}…` });
+      const result = await stems.separate({
+        left: audio.left,
+        right: audio.right,
+        modelPath: modelFile,
+        isCancelled: () => job.canceled,
+        onProgress: (fraction) =>
+          send('stems:progress', {
+            jobId,
+            percent: 5 + Math.round(fraction * 90),
+            stage: `Separating with ${stems.modelLabel(modelFile)}…`,
+          }),
+      });
+
+      send('stems:progress', { jobId, percent: 97, stage: 'Saving stems…' });
+      const dir = app.getPath('downloads');
+      fs.mkdirSync(dir, { recursive: true });
+      const base = path.basename(inputName, path.extname(inputName)).replace(/[\\/:*?"<>|]+/g, '-');
+      const targets = [
+        { stem: 'instrumental', label: 'Instrumental', audio: result.instrumental },
+        { stem: 'vocals', label: 'Vocals', audio: result.vocals },
+      ];
+      const files = [];
+      for (const target of targets) {
+        const file = path.join(dir, `${token} ${base} (${target.label}).mp3`);
+        await encodeStem(binary, target.audio, file);
+        files.push({
+          stem: target.stem,
+          name: path.basename(file),
+          path: file,
+          mime: 'audio/mpeg',
+          data: fs.readFileSync(file).toString('base64'),
+        });
+      }
+      send('stems:done', { jobId, ok: true, model: stems.modelLabel(modelFile), files });
+    } catch (error) {
+      send('stems:done', {
+        jobId,
+        ok: false,
+        canceled: !!(error && error.cancelled),
+        error: job.canceled ? 'Separation cancelled.' : error.message || 'Separation failed.',
+      });
+    } finally {
+      stemJobs.delete(jobId);
+      removeTemp(tempFile);
+    }
+  })();
+
+  return { ok: true, jobId };
+});
+
+ipcMain.handle('stems:cancel', (_event, jobId) => {
+  const job = stemJobs.get(String(jobId));
+  if (job) job.canceled = true;
+  return { ok: !!job };
+});
+
 ipcMain.handle('render:probe', () => {
   const binary = ffmpegPath();
   return binary ? { available: true, binary } : { available: false, reason: 'ffmpeg binary missing' };

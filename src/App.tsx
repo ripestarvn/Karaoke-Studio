@@ -26,6 +26,7 @@ import { ffmpegRenderAvailable, renderVideoFfmpeg } from './lib/ffmpegExport';
 import { clearDraft, loadDraft, saveDraft, type AutosaveDraft } from './lib/autosave';
 import { Welcome } from './components/Welcome';
 import { YouTubeDialog } from './components/YouTubeDialog';
+import { StemDialog } from './components/StemDialog';
 import {
   deleteProject as deleteLibraryProject,
   listProjects,
@@ -181,6 +182,8 @@ export default function App() {
   /** Library entry being edited; empty means this project was never saved. */
   const [docId, setDocId] = useState('');
   const [ytOpen, setYtOpen] = useState(false);
+  /** Vocal / instrumental separation dialog. */
+  const [stemOpen, setStemOpen] = useState(false);
   /** A parsed .mid / .kar waiting for the melody channel and lyric choice. */
   const [midiImport, setMidiImport] = useState<{
     fileName: string;
@@ -1247,6 +1250,8 @@ export default function App() {
           { label: `${tapMode === 'line' ? '✓ ' : ''}Line tap sync`, onClick: () => setTapMode(tapMode === 'line' ? 'off' : 'line') },
           { label: `${tapMode === 'word' ? '✓ ' : ''}Word tap sync`, onClick: () => setTapMode(tapMode === 'word' ? 'off' : 'word') },
           { sep: true },
+          { label: 'Separate vocals / instrumental…', onClick: () => setStemOpen(true) },
+          { sep: true },
           { label: 'Paste lyrics…', onClick: () => setPasteOpen(true) },
           { label: 'Generate syllables for selection', onClick: generateWords },
           { label: 'Spread lines evenly', onClick: autoDistribute },
@@ -1594,6 +1599,20 @@ export default function App() {
             setYtOpen(false);
             setWelcome(false);
             void onBackgroundChosen(file, 'video');
+          }}
+        />
+      )}
+
+      {stemOpen && (
+        <StemDialog
+          audio={audioDataRef.current}
+          audioName={audioName}
+          onClose={() => setStemOpen(false)}
+          onUse={(file) => {
+            if (!settleDraft()) return;
+            setStemOpen(false);
+            setWelcome(false);
+            void onAudioChosen(file);
           }}
         />
       )}

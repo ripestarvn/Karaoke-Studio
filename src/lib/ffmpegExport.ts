@@ -75,13 +75,24 @@ export async function ffmpegRenderAvailable(): Promise<boolean> {
 }
 
 /**
+ * Length of the background video. MediaRecorder WebM files report Infinity
+ * until they are fully scanned, so fall back to what the element can seek to.
+ */
+function videoDuration(video: HTMLVideoElement): number {
+  if (Number.isFinite(video.duration) && video.duration > 0) return video.duration;
+  const ranges = video.seekable;
+  if (ranges && ranges.length > 0) return ranges.end(ranges.length - 1);
+  return 0;
+}
+
+/**
  * Seek a background video to an exact frame. The element is paused, so this is
  * a plain decode of one frame; the timeout keeps a broken video from hanging the
  * whole render.
  */
 function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
-  const duration = video.duration;
-  if (!Number.isFinite(duration) || duration <= 0) return Promise.resolve();
+  const duration = videoDuration(video);
+  if (duration <= 0) return Promise.resolve();
   const target = ((time % duration) + duration) % duration;
   if (Math.abs(video.currentTime - target) < 0.01 && video.readyState >= 2) return Promise.resolve();
   return new Promise((resolve) => {
@@ -93,7 +104,7 @@ function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
       window.clearTimeout(timer);
       resolve();
     };
-    const timer = window.setTimeout(finish, 500);
+    const timer = window.setTimeout(finish, 800);
     video.addEventListener('seeked', finish);
     try {
       video.currentTime = target;
@@ -101,6 +112,74 @@ function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
       finish();
     }
   });
+}
+
+/**
+ * Chromium silently drops seeks on a video element that is not in the document:
+ * currentTime stays where it was and every drawn frame is the same picture, so
+ * the rendered file shows a frozen background. Keep the render's element in the
+ * page but off screen. Playing works either way, which is why only the offline
+ * render (it seeks) was affected.
+ */
+function mountOffscreen(video: HTMLVideoElement): void {
+  video.style.cssText =
+    'position:fixed;left:-4px;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+  document.body.appendChild(video);
+}
+
+/**
+ * A private video element for one render, opened from the background's source
+ * URL. Using a copy keeps the preview element (which the editor owns) untouched.
+ */
+async function openRenderVideo(bg: BackgroundMedia): Promise<HTMLVideoElement | null> {
+  if (bg.kind !== 'video' || !bg.url) return null;
+  const video = document.createElement('video');
+  video.src = bg.url;
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  mountOffscreen(video);
+  const opened = await new Promise<boolean>((resolve) => {
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      resolve(true);
+      return;
+    }
+    const timer = window.setTimeout(() => resolve(false), 8000);
+    video.addEventListener(
+      'loadeddata',
+      () => {
+        window.clearTimeout(timer);
+        resolve(true);
+      },
+      { once: true },
+    );
+    video.addEventListener(
+      'error',
+      () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      },
+      { once: true },
+    );
+  });
+  if (!opened) {
+    closeRenderVideo(video);
+    return null;
+  }
+  video.pause();
+  return video;
+}
+
+function closeRenderVideo(video: HTMLVideoElement): void {
+  try {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  } catch {
+    /* already torn down */
+  }
+  video.remove();
 }
 
 export async function renderVideoFfmpeg(
@@ -138,18 +217,21 @@ export async function renderVideoFfmpeg(
   }
   const jobId = start.jobId;
 
+  // The background video is seeked once per frame, so it has to be a mounted
+  // copy; seeking the detached preview element returns the same picture forever.
+  const renderVideo = await openRenderVideo(bg);
+  const frameBg: BackgroundMedia = renderVideo ? { ...bg, video: renderVideo } : bg;
+
   try {
     const total = Math.max(1, Math.round(duration * fps));
-    const video = bg.kind === 'video' ? bg.video : null;
-    video?.pause();
     for (let i = 0; i < total; i++) {
       if (options.signal?.cancelled) {
         await bridge.cancel(jobId).catch(() => undefined);
         return { canceled: true };
       }
       const time = Math.min(duration, i / fps);
-      if (video) await seekVideo(video, time);
-      drawFrame(ctx, project, bg, time, { solid: true });
+      if (renderVideo) await seekVideo(renderVideo, time);
+      drawFrame(ctx, project, frameBg, time, { solid: true });
       // Raw pixels keep the browser out of the encoding path and are not affected
       // by the throttling Chromium applies to canvas encoders in background tabs.
       const image = ctx.getImageData(0, 0, width, height);
@@ -164,5 +246,7 @@ export async function renderVideoFfmpeg(
   } catch (e) {
     await bridge.cancel(jobId).catch(() => undefined);
     throw e;
+  } finally {
+    if (renderVideo) closeRenderVideo(renderVideo);
   }
 }

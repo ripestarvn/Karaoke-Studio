@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Karaoke Studio</string>
+    <string name="title_activity_main">Karaoke Studio</string>
+    <string name="package_name">com.karaokestudio.app</string>
+    <string name="custom_url_scheme">com.karaokestudio.app</string>
+</resources>

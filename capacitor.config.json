@@ -1,0 +1,8 @@
+{
+  "appId": "com.karaokestudio.app",
+  "appName": "Karaoke Studio",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#232326"
+  }
+}

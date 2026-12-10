@@ -741,3 +741,142 @@ kbd {
   .welcome-actions { grid-template-columns: 1fr; }
   .project-card { flex-wrap: wrap; }
 }
+
+/* -------------------------------------------------------- phone layout */
+
+/* Hidden on desktop; the editor shows every panel at once there. */
+.mobile-tabs { display: none; }
+
+@media (max-width: 860px) {
+  body { font-size: 13.5px; }
+
+  .menubar {
+    height: 46px;
+    padding: 0 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .menubar::-webkit-scrollbar { display: none; }
+  .menubar .brand { font-size: 13px; padding: 0 8px 0 6px; gap: 6px; }
+  .menubar .docname { display: none; }
+  .menu-item > button { padding: 11px 10px; font-size: 13.5px; }
+  .menu-drop {
+    position: fixed;
+    top: 46px;
+    left: 4px;
+    right: 4px;
+    min-width: 0;
+    max-height: 68vh;
+    overflow-y: auto;
+  }
+  .menu-drop button { padding: 12px; font-size: 13.5px; }
+
+  /* One panel at a time, chosen with the bottom tabs. */
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .workspace > .panel { display: none; border-left: none; border-right: none; }
+  .app[data-pane="lyrics"] .workspace > .panel.left,
+  .app[data-pane="style"] .workspace > .panel.right,
+  .app[data-pane="preview"] .workspace > .panel.center,
+  .app[data-pane="timeline"] .workspace > .panel.center { display: flex; }
+  /* The timeline tab keeps the preview above the tracks. */
+  .app[data-pane="timeline"] .workspace { flex: 1 1 auto; }
+
+  .bottom { display: none; }
+  .app[data-pane="timeline"] .bottom { display: flex; flex: none; min-height: 0; }
+
+  .stage-wrap { padding: 6px; }
+  .transport { height: auto; flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+  .transport .play { width: 52px; height: 36px; }
+  .transport .seek { flex-basis: 100%; order: 3; }
+  .transport .timecode { min-width: 0; font-size: 13px; }
+  .transport .tag { display: none; }
+  /* Android has hardware volume keys; the extra slider only crowds the bar. */
+  .transport .vol { display: none; }
+
+  .panel-head { height: 40px; font-size: 12px; }
+  .panel-head button { padding: 6px 10px; font-size: 12.5px; min-height: 30px; }
+  .list-head { height: 30px; font-size: 11.5px; }
+  .lyric-row { height: 46px; }
+  .lyric-row input { font-size: 13px; padding: 9px 4px; }
+  .lyric-row .row-badge { height: 30px; font-size: 12px; line-height: 28px; }
+
+  .tabs { padding: 6px; gap: 6px; }
+  .tabs button { padding: 8px 14px; font-size: 13px; min-height: 36px; }
+  .inspector-body { padding: 10px 12px; }
+  .field { grid-template-columns: 96px minmax(0, 1fr); min-height: 40px; }
+  .field > label { font-size: 12.5px; }
+  .field input, .field select { padding: 8px; font-size: 13px; min-height: 34px; }
+  .field input[type="color"] { width: 46px; height: 34px; }
+  .group > summary { padding: 8px 2px; font-size: 11.5px; }
+  button.mini { padding: 8px 12px; font-size: 12.5px; }
+
+  .tl-toolbar {
+    height: auto;
+    min-height: 46px;
+    padding: 6px 8px;
+    gap: 6px;
+    overflow-x: auto;
+  }
+  .tl-toolbar::-webkit-scrollbar { display: none; }
+  .tl-toolbar button { padding: 7px 10px; font-size: 12.5px; }
+  .tl-toolbar .hint, .tl-hint { display: none; }
+  .tl-canvas-wrap, .tl-canvas-wrap canvas { height: 150px; }
+
+  .mobile-tabs {
+    display: flex;
+    flex: none;
+    height: calc(58px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: #202023;
+    border-top: 1px solid var(--border);
+    z-index: 60;
+  }
+  .mobile-tabs button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 58px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .mobile-tabs button span { font-size: 17px; line-height: 1; }
+  .mobile-tabs button.on { color: #fff; background: #2b2b31; box-shadow: inset 0 2px 0 var(--accent); }
+
+  .overlay { align-items: flex-end; }
+  .dialog { width: 100%; max-width: 100vw; max-height: 92vh; border-radius: 0; }
+  .dialog h2 { padding: 14px 16px; font-size: 15px; }
+  .dialog .body { padding: 14px; font-size: 13.5px; }
+  .dialog .foot { padding: 12px 14px; gap: 10px; }
+  .dialog .foot button { flex: 1; padding: 12px 14px; font-size: 14px; }
+  .dialog textarea { min-height: 180px; font-size: 14px; }
+  .dialog .chk { padding: 6px 0; }
+
+  .toast { bottom: calc(74px + env(safe-area-inset-bottom)); max-width: 92vw; font-size: 13px; padding: 10px 14px; }
+
+  .welcome { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(240px, 1fr); }
+  .welcome-hero { padding: 18px 16px 14px; gap: 14px; }
+  .welcome-brand h1 { font-size: 21px; }
+  .welcome-brand p { font-size: 12px; }
+  .welcome-actions { grid-template-columns: 1fr; gap: 8px; }
+  .hero-action { padding: 14px; }
+  .hero-action b { font-size: 14px; }
+  .hero-action small { font-size: 12px; }
+  .welcome-projects-head { height: 40px; }
+  .project-card { flex-wrap: wrap; }
+  .project-card-actions button { padding: 9px 12px; }
+
+  .yt-dialog { width: 100%; }
+  .yt-grid { grid-template-columns: minmax(0, 1fr); }
+  .yt-search input { padding: 10px; font-size: 14px; }
+  .yt-search button { padding: 10px 14px; }
+  .yt-results { max-height: 180px; }
+  .yt-row img { width: 84px; height: 47px; }
+
+  body { padding-bottom: env(safe-area-inset-bottom); }
+}

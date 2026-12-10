@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import type { Line, LyricRow } from '../types';
 
 export const uid = (): string =>
@@ -49,7 +52,45 @@ export function parseTime(input: string): number | null {
   return Number.isFinite(total) ? total : null;
 }
 
+/** Tell the page about something the user should see (the phone build has no toast of its own). */
+function notice(message: string): void {
+  window.dispatchEvent(new CustomEvent('karaoke-notice', { detail: message }));
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * A phone WebView cannot download a blob, so the file is written to the app
+ * cache and handed to the Android share sheet, where it can be saved anywhere.
+ */
+async function shareOnPhone(blob: Blob, filename: string): Promise<void> {
+  try {
+    const file = await Filesystem.writeFile({
+      path: filename,
+      data: await blobToBase64(blob),
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    await Share.share({ title: filename, url: file.uri, dialogTitle: filename });
+  } catch (error) {
+    // A cancelled share sheet is not an error worth a message.
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/cancel/i.test(message)) notice('Could not save the file on this phone.');
+  }
+}
+
 export function downloadBlob(blob: Blob, filename: string): void {
+  if (Capacitor.isNativePlatform()) {
+    void shareOnPhone(blob, filename);
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

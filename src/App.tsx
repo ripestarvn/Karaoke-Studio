@@ -188,6 +188,8 @@ export default function App() {
   const [draftReady, setDraftReady] = useState(false);
   /** Launch screen: quick actions plus every project saved on this computer. */
   const [welcome, setWelcome] = useState(true);
+  /** Phone layout: one panel at a time, picked from the bottom tabs. */
+  const [pane, setPane] = useState<'lyrics' | 'preview' | 'style' | 'timeline'>('preview');
   const [library, setLibrary] = useState<LibraryMeta[]>([]);
   /** Library entry being edited; empty means this project was never saved. */
   const [docId, setDocId] = useState('');
@@ -251,6 +253,17 @@ export default function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(''), 3600);
   }, []);
+
+  // The phone build reports file saves through a DOM event, because the save
+  // helpers live in utils and have no access to the toast state.
+  useEffect(() => {
+    const onNotice = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      if (message) notify(message);
+    };
+    window.addEventListener('karaoke-notice', onNotice);
+    return () => window.removeEventListener('karaoke-notice', onNotice);
+  }, [notify]);
 
   /* ------------------------------------------------------------- autosave */
 
@@ -1360,7 +1373,7 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className="app" data-pane={pane}>
       <MenuBar menus={menus} documentName={`${project.title}${audioName ? ' — ' + audioName : ''}`} />
 
       {welcome ? (
@@ -1437,6 +1450,25 @@ export default function App() {
         onGenerateWords={generateWords}
         onMidiChannel={setMidiChannel}
       />
+
+      <nav className="mobile-tabs" aria-label="Editor panels">
+        {([
+          ['lyrics', 'Lyrics', '☰'],
+          ['preview', 'Preview', '▶'],
+          ['style', 'Style', '🎨'],
+          ['timeline', 'Timeline', '⏱'],
+        ] as const).map(([key, label, icon]) => (
+          <button
+            key={key}
+            className={pane === key ? 'on' : ''}
+            aria-pressed={pane === key}
+            onClick={() => setPane(key)}
+          >
+            <span aria-hidden="true">{icon}</span>
+            {label}
+          </button>
+        ))}
+      </nav>
         </>
       )}
 

@@ -179,6 +179,26 @@ electron/main.cjs         vỏ Electron, IPC render, ffmpeg, gm.dls, tìm/tải 
 electron/preload.cjs      cầu contextBridge cho render, soundfont và yt-dlp
 ```
 
+## Bản Android (điện thoại)
+
+App được gói bằng **Capacitor** (`android/`), dùng chung mã giao diện với bản PC.
+
+```bash
+npm install
+npm run android:apk     # build web + sync + gradlew assembleDebug
+```
+
+APK nằm ở `android/app/build/outputs/apk/debug/app-debug.apk`. Cần JDK 21 và Android SDK
+(`ANDROID_HOME` trỏ tới thư mục SDK, `compileSdk 37`, `build-tools 37.0.0`).
+
+**Giao diện điện thoại**: dưới 860px, app chuyển sang một cột và có thanh tab dưới cùng —
+**Lyrics / Preview / Style / Timeline**; nút và ô nhập lớn hơn cho ngón tay, menu xổ toàn chiều ngang,
+hộp thoại trượt từ đáy, chừa vùng an toàn cho tai thỏ và thanh điều hướng.
+
+**Khác bản PC**: bản điện thoại không có yt-dlp, ffmpeg, tách vocal (UVR) và soundfont Windows.
+Video được ghi thời gian thực (MediaRecorder) và tệp xuất ra (SRT/LRC/KRC/KAS/ASS/TTML/PNG/MP4)
+được ghi vào bộ nhớ tạm rồi mở bảng chia sẻ của Android để lưu vào Downloads.
+
 ## Đóng gói thành file .exe cho Windows
 
 ```bash

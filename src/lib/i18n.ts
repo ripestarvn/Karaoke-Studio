@@ -55,6 +55,12 @@ export function useLang(): Lang {
 
 /** Visible English phrase → Vietnamese. */
 const VI: Record<string, string> = {
+  // Phone panel tabs
+  Lyrics: 'Lời',
+  Preview: 'Xem trước',
+  Style: 'Kiểu',
+  'Editor panels': 'Các bảng biên tập',
+
   // Menu titles
   File: 'Tệp',
   Edit: 'Sửa',
@@ -71,6 +77,7 @@ const VI: Record<string, string> = {
   'Save a copy as .json…': 'Lưu bản sao .json…',
   'Open save folder': 'Mở thư mục lưu',
   'The save folder could not be opened.': 'Không mở được thư mục lưu.',
+  'Could not save the file on this phone.': 'Không lưu được tệp trên điện thoại này.',
   'Browse YouTube…': 'Duyệt YouTube…',
   'Import audio…': 'Nhập âm thanh…',
   'Import background image…': 'Nhập ảnh nền…',

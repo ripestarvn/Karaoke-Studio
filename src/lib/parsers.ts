@@ -20,6 +20,24 @@ export function distributeWords(text: string, start: number, end: number): Word[
   return words;
 }
 
+/**
+ * Locate each word inside the line text so an exporter can keep the characters
+ * between them (spaces, punctuation). Returns null when the words no longer
+ * match the text (the line was edited), and the caller falls back to joining
+ * the words with spaces.
+ */
+export function alignWords(text: string, labels: string[]): { gaps: string[]; tail: string } | null {
+  const gaps: string[] = [];
+  let cursor = 0;
+  for (const label of labels) {
+    const at = text.indexOf(label, cursor);
+    if (at < 0) return null;
+    gaps.push(text.slice(cursor, at));
+    cursor = at + label.length;
+  }
+  return { gaps, tail: text.slice(cursor) };
+}
+
 function makeLine(start: number, end: number, text: string, words: Word[] = []): Line {
   return {
     id: uid(),

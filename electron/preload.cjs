@@ -9,6 +9,15 @@ contextBridge.exposeInMainWorld('karaokeRender', {
   cancel: (jobId) => ipcRenderer.invoke('render:cancel', jobId),
 });
 
+// Save files on disk: the autosave draft and one file per saved project.
+contextBridge.exposeInMainWorld('karaokeDraft', {
+  writeDraft: (text) => ipcRenderer.invoke('save:writeDraft', text),
+  readDraft: () => ipcRenderer.invoke('save:readDraft'),
+  clearDraft: () => ipcRenderer.invoke('save:clearDraft'),
+  writeProject: (title, text) => ipcRenderer.invoke('save:writeProject', title, text),
+  reveal: () => ipcRenderer.invoke('save:reveal'),
+});
+
 // The General MIDI soundfont that ships with Windows, read from this machine.
 contextBridge.exposeInMainWorld('karaokeSoundfont', {
   load: () => ipcRenderer.invoke('soundfont:load'),

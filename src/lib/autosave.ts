@@ -5,6 +5,10 @@ import type { Project } from '../types';
  * IndexedDB (large media would blow past localStorage's quota); a project-only
  * copy goes to localStorage as a last-resort fallback when IndexedDB is not
  * available. Only the newest draft is kept.
+ *
+ * The desktop app also keeps the draft as a real file on disk, and writes one
+ * save file per project, so work survives a restart even if browser storage is
+ * cleared. The newest copy wins when the app starts.
  */
 
 const DB_NAME = 'karaoke-studio-autosave';
@@ -24,6 +28,30 @@ export interface AutosaveDraft {
   project: Project;
   audio: AutosaveMedia | null;
   background: (AutosaveMedia & { kind: 'image' | 'video' }) | null;
+}
+
+/** Electron bridge for save files; absent in the browser build. */
+export interface DraftSaveBridge {
+  writeDraft: (text: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  readDraft: () => Promise<{ ok: boolean; path?: string; text?: string }>;
+  clearDraft: () => Promise<{ ok: boolean }>;
+  writeProject: (title: string, text: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  reveal: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+}
+
+declare global {
+  interface Window {
+    karaokeDraft?: DraftSaveBridge;
+  }
+}
+
+function saveBridge(): DraftSaveBridge | undefined {
+  return typeof window !== 'undefined' ? window.karaokeDraft : undefined;
+}
+
+/** True when the app can keep save files on disk (desktop build). */
+export function saveFilesAvailable(): boolean {
+  return !!saveBridge();
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -118,21 +146,71 @@ function readFallback(): AutosaveDraft | null {
 
 /** Persist the current draft. Returns false when nothing could be written. */
 export async function saveDraft(draft: AutosaveDraft): Promise<boolean> {
+  const bridge = saveBridge();
+  let diskOk = false;
+  if (bridge) {
+    try {
+      diskOk = (await bridge.writeDraft(JSON.stringify(draft))).ok;
+    } catch {
+      diskOk = false;
+    }
+  }
   if (await writeDb(draft)) return true;
   // Media is too large for localStorage; keep at least the lyrics and style.
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({ ...draft, audio: null, background: null }));
     return true;
   } catch {
-    return false;
+    return diskOk;
   }
 }
 
 /** Newest draft from any storage backend, or null. */
 export async function loadDraft(): Promise<AutosaveDraft | null> {
+  const found: AutosaveDraft[] = [];
   const fromDb = await readDb();
-  if (fromDb) return fromDb;
-  return readFallback();
+  if (fromDb) found.push(fromDb);
+
+  const bridge = saveBridge();
+  if (bridge) {
+    try {
+      const result = await bridge.readDraft();
+      if (result.ok && result.text) {
+        const parsed: unknown = JSON.parse(result.text);
+        if (valid(parsed)) found.push(parsed as AutosaveDraft);
+      }
+    } catch {
+      /* a broken save file must not stop the app from starting */
+    }
+  }
+
+  const fallback = readFallback();
+  if (fallback) found.push(fallback);
+  if (!found.length) return null;
+  return found.sort((a, b) => b.savedAt - a.savedAt)[0];
+}
+
+/** Write one permanent save file for a saved project (desktop build). */
+export async function saveProjectCopy(title: string, text: string): Promise<string | null> {
+  const bridge = saveBridge();
+  if (!bridge) return null;
+  try {
+    const result = await bridge.writeProject(title, text);
+    return result.ok ? result.path ?? '' : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Open the folder that holds the save files. */
+export async function revealSaveFolder(): Promise<boolean> {
+  const bridge = saveBridge();
+  if (!bridge) return false;
+  try {
+    return (await bridge.reveal()).ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function clearDraft(): Promise<void> {
@@ -140,6 +218,14 @@ export async function clearDraft(): Promise<void> {
     localStorage.removeItem(LS_KEY);
   } catch {
     /* storage can be unavailable; nothing else to clean up */
+  }
+  const bridge = saveBridge();
+  if (bridge) {
+    try {
+      await bridge.clearDraft();
+    } catch {
+      /* the next autosave overwrites it anyway */
+    }
   }
   const db = await openDb();
   if (!db) return;

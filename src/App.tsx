@@ -23,7 +23,16 @@ import { toASS, toKRC, toLRC, toSRT, toSRTStyled, toTTML } from './lib/exporters
 import { decodeKasBytes, encodeKasText, parseKAS, toKAS } from './lib/kas';
 import { canvasToPng, recordVideo } from './lib/videoExport';
 import { ffmpegRenderAvailable, renderVideoFfmpeg } from './lib/ffmpegExport';
-import { clearDraft, loadDraft, saveDraft, type AutosaveDraft } from './lib/autosave';
+import {
+  clearDraft,
+  loadDraft,
+  revealSaveFolder,
+  saveDraft,
+  saveFilesAvailable,
+  saveProjectCopy,
+  type AutosaveDraft,
+} from './lib/autosave';
+import { applyLanguage, setLang, t, useLang } from './lib/i18n';
 import { Welcome } from './components/Welcome';
 import { YouTubeDialog } from './components/YouTubeDialog';
 import { StemDialog } from './components/StemDialog';
@@ -154,6 +163,7 @@ function Dialog({
 /* ------------------------------------------------------------------- app */
 
 export default function App() {
+  const lang = useLang();
   const [project, setProject] = useState<Project>(createProject);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [background, setBackground] = useState<BackgroundMedia>({ kind: 'none', name: '' });
@@ -195,6 +205,11 @@ export default function App() {
     renderAudio: boolean;
   } | null>(null);
 
+  // Menu labels, dialogues and toasts follow the interface language.
+  useEffect(() => {
+    applyLanguage();
+  }, [lang]);
+
   const engine = useMemo(() => new AudioEngine(), []);
   const linesRef = useRef(project.lines);
   linesRef.current = project.lines;
@@ -232,7 +247,7 @@ export default function App() {
   const projectInput = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((message: string) => {
-    setToast(message);
+    setToast(t(message));
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(''), 3600);
   }, []);
@@ -778,20 +793,30 @@ export default function App() {
 
   /* -------------------------------------------------------------- project */
 
+  /** Project plus embedded media, as written to every .karaoke.json file. */
+  const projectFileText = useCallback(
+    () =>
+      JSON.stringify(
+        {
+          ...projectRef.current,
+          _media: {
+            audio: audioDataRef.current || null,
+            audioName,
+            background: bgDataRef.current || null,
+            backgroundKind: background.kind,
+            backgroundName: background.name,
+          },
+        },
+        null,
+        2,
+      ),
+    [audioName, background.kind, background.name],
+  );
+
   const exportProjectFile = useCallback(() => {
-    const payload = {
-      ...projectRef.current,
-      _media: {
-        audio: audioDataRef.current || null,
-        audioName,
-        background: bgDataRef.current || null,
-        backgroundKind: background.kind,
-        backgroundName: background.name,
-      },
-    };
-    downloadText(JSON.stringify(payload, null, 2), `${safeName(projectRef.current.title)}.karaoke.json`, 'application/json');
+    downloadText(projectFileText(), `${safeName(projectRef.current.title)}.karaoke.json`, 'application/json');
     notify('Project file saved to your downloads.');
-  }, [audioName, background.kind, background.name, notify]);
+  }, [projectFileText, notify]);
 
   /**
    * File → Save project (Ctrl+S): write to the on-computer library, with the
@@ -819,8 +844,11 @@ export default function App() {
           ? { data: bgDataRef.current, kind: background.kind, name: background.name }
           : null,
     };
+    // Keep a real file too, so the work survives a restart even if browser
+    // storage is cleared, and even when that storage is already full.
+    const file = await saveProjectCopy(entry.title, projectFileText());
     const ok = await saveProjectToLibrary(entry);
-    if (ok) {
+    if (ok || file) {
       setDocId(id);
       // The work is saved, so the crash-recovery draft is no longer unsaved work.
       draftSigRef.current = draftSignature();
@@ -828,11 +856,13 @@ export default function App() {
       setDraft(null);
       void clearDraft();
       refreshLibrary();
-      notify(`Saved “${entry.title}” to My projects.`);
+      if (ok && file) notify(`Saved “${entry.title}” to My projects and to a save file.`);
+      else if (file) notify(`Saved “${entry.title}” to a save file.`);
+      else notify(`Saved “${entry.title}” to My projects.`);
     } else {
       notify('Could not save: storage on this computer is full.');
     }
-  }, [docId, audioName, background, engine, draftSignature, notify, refreshLibrary]);
+  }, [docId, audioName, background, engine, draftSignature, notify, refreshLibrary, projectFileText]);
 
   /** Apply a project file or library entry (project plus embedded media). */
   const applyProjectPayload = useCallback(
@@ -1173,6 +1203,15 @@ export default function App() {
           { label: 'Open project file…', onClick: () => projectInput.current?.click() },
           { label: 'Save project', hint: 'Ctrl+S', onClick: saveProject },
           { label: 'Save a copy as .json…', onClick: exportProjectFile },
+          {
+            label: 'Open save folder',
+            disabled: !saveFilesAvailable(),
+            onClick: () => {
+              void revealSaveFolder().then((opened) => {
+                if (!opened) notify('The save folder could not be opened.');
+              });
+            },
+          },
           { sep: true },
           { label: 'Browse YouTube…', onClick: () => setYtOpen(true) },
           { sep: true },
@@ -1259,6 +1298,13 @@ export default function App() {
         ],
       },
       {
+        title: 'Language',
+        items: [
+          { label: `${lang === 'en' ? '✓ ' : ''}English`, onClick: () => setLang('en') },
+          { label: `${lang === 'vi' ? '✓ ' : ''}Tiếng Việt`, onClick: () => setLang('vi') },
+        ],
+      },
+      {
         title: 'Help',
         items: [
           { label: 'Keyboard shortcuts', hint: 'F1', onClick: () => setAboutOpen(true) },
@@ -1268,11 +1314,13 @@ export default function App() {
     ],
     [
       project.style,
+      lang,
       selectedId,
       tapMode,
       newProject,
       saveProject,
       exportProjectFile,
+      notify,
       exportText,
       exportVideo,
       exportPng,

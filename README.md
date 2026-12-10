@@ -59,6 +59,10 @@ Toàn bộ xử lý diễn ra cục bộ trên máy — không upload file lên 
 - **Tự lưu (autosave)**: project, nhạc và nền được ghi vào IndexedDB mỗi 15 giây và ngay sau khi
   ngừng sửa ~2,5 giây; khi mở lại app, nếu có bản nháp chưa đóng, hộp thoại
   “Recover autosaved draft” hiện ra để **Restore** hoặc **Discard**.
+- **Tệp lưu trên đĩa**: bản desktop còn ghi thêm tệp thật — bản nháp ở
+  `saves\autosave.karaoke.json` và mỗi lần `Ctrl+S` một tệp `saves\<tên bài>.karaoke.json` — trong
+  `%APPDATA%\Karaoke Studio`, nên tắt máy mở lại vẫn còn. `File → Open save folder` mở thư mục đó;
+  `File → Open project file…` mở lại tệp đã lưu.
 
 **Canh thời gian**
 - **Line tap**: bấm `Enter` theo nhịp để đóng dấu thời điểm bắt đầu từng dòng.

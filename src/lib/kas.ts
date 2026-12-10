@@ -11,7 +11,7 @@ import type {
   Style,
   Word,
 } from '../types';
-import { distributeWords } from './parsers';
+import { alignWords, distributeWords } from './parsers';
 import { uid } from './utils';
 
 /**
@@ -235,8 +235,9 @@ export function parseKAS(text: string): KasParseResult {
     transition,
   };
 
-  // layout.mode 1 draws successive lines alternately on row 1 and row 2.
-  const alternating = num(styleDump['layout.mode'], 1) === 1;
+  // layout.mode 0 is Sayatoo's single-line layout; any other value lets the
+  // successive lines alternate between the two rows.
+  const alternating = num(styleDump['layout.mode'], 1) !== 0;
 
   const rows = lyrics.rows as Dict[];
   const lines: Line[] = [];
@@ -251,6 +252,9 @@ export function parseKAS(text: string): KasParseResult {
       if (typeof el?.words === 'string') {
         const label = el.words;
         raw += label;
+        // Empty timed elements are pauses, not syllables: keeping them would
+        // draw an empty box on the word track.
+        if (!label.trim()) continue;
         const offset = num(el.offset_time, 0);
         const duration = Math.max(0, num(el.duration, 0));
         words.push({
@@ -416,32 +420,55 @@ function defaultModules(style: Style): Dict[] {
   ];
 }
 
-/** One lyric line as a KAS row: timed syllables plus the untimed gaps between them. */
+/**
+ * One lyric line as a KAS row. Sayatoo writes the text between syllables as
+ * plain `{"string": " "}` elements that carry no timing, so they draw no box on
+ * the word track. Keeping the space inside the syllable text instead makes
+ * Sayatoo trim it and the syllables stick together.
+ */
 function lineToKasRow(line: Line): Dict {
   const startMs = Math.max(0, Math.round(line.start * 1000));
   const words = line.words.length ? line.words : distributeWords(line.text, line.start, line.end);
+  const pairs = words
+    .map((word) => ({ word, label: word.text.replace(/\s+/g, ' ').trim() }))
+    .filter((p) => p.label !== '');
   const elements: Dict[] = [];
-  let cursor = 0;
 
-  for (const word of words) {
-    const label = word.text.replace(/\s+/g, ' ').trim();
-    if (!label) continue;
-    const at = line.text.indexOf(label, cursor);
-    const gap = at >= 0 ? line.text.slice(cursor, at) : '';
-    if (gap) elements.push({ string: gap });
-    if (at >= 0) cursor = at + label.length;
+  /** Untimed text between syllables (spaces, punctuation): Sayatoo style. */
+  const pushString = (text: string) => {
+    if (!text) return;
+    elements.push({ string: text });
+  };
 
-    const offset = Math.max(0, Math.round((word.start - line.start) * 1000));
-    const duration = Math.max(1, Math.round((word.end - word.start) * 1000));
-    const element: Dict = {};
-    element.duration = duration;
+  const push = (text: string, from: number, to: number) => {
+    const offset = Math.max(0, Math.round((from - line.start) * 1000));
+    const duration = Math.max(1, Math.round((to - from) * 1000));
+    const element: Dict = { duration, words: text };
     if (offset > 0) element.offset_time = offset;
-    element.words = label;
     elements.push(element);
-  }
+  };
 
-  const tail = line.text.slice(cursor);
-  if (tail) elements.push({ string: tail });
+  const walk = alignWords(
+    line.text,
+    pairs.map((p) => p.label),
+  );
+  if (!walk) {
+    // The text no longer matches the syllables: keep the words apart with spaces.
+    pairs.forEach(({ word, label }, i) => {
+      const from = Number.isFinite(word.start) ? word.start : line.start;
+      const to = Math.max(from + 0.01, Number.isFinite(word.end) ? word.end : from + 0.2);
+      if (i > 0) pushString(' ');
+      push(label, from, to);
+    });
+  } else {
+    pairs.forEach(({ word, label }, i) => {
+      const from = Number.isFinite(word.start) ? word.start : line.start;
+      const to = Math.max(from + 0.01, Number.isFinite(word.end) ? word.end : from + 0.2);
+      pushString(walk.gaps[i]);
+      push(label, from, to);
+    });
+    pushString(walk.tail);
+  }
 
   const row: Dict = { lyric: { element: elements }, start_time: startMs };
   if (line.signalLight) row.use_signal_light = true;
@@ -521,7 +548,8 @@ export function toKAS(lines: Line[], project: Project): string {
     styleOut['transition'] = typeof styleOut['transition'] === 'boolean' ? transitionOn === 1 : transitionOn;
   }
 
-  set('layout.mode', 1);
+  // Keep the mode the imported file uses: overriding a two-line project with a
+  // single-line mode is what collapsed every lyric onto the first line.
   set('layout.row1.align', ALIGN_CODES[rowsLayout[0].align]);
   set('layout.row1.offset.x', xToOffset(rowsLayout[0].align, rowsLayout[0].x, style.width));
   set('layout.row1.offset.y', rowsLayout[0].y);

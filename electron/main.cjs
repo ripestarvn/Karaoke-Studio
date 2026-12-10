@@ -888,6 +888,75 @@ ipcMain.handle('render:cancel', async (_event, jobId) => {
   return { ok: true };
 });
 
+/* ---------------------------------------------------------------- saves */
+
+/**
+ * Save files live in a fixed folder under the app data, so they survive a
+ * restart, a sleep and an app update. autosave.karaoke.json is the crash
+ * recovery draft; every Ctrl+S also writes <title>.karaoke.json next to it.
+ */
+const savesDir = () => path.join(app.getPath('userData'), 'saves');
+const draftSaveFile = () => path.join(savesDir(), 'autosave.karaoke.json');
+
+/** Write through a temp file, so a power cut never leaves half a save file. */
+async function writeAtomic(file, text) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  await fs.promises.writeFile(tmp, text, 'utf8');
+  await fs.promises.rename(tmp, file);
+}
+
+ipcMain.handle('save:writeDraft', async (_event, text) => {
+  try {
+    await writeAtomic(draftSaveFile(), String(text ?? ''));
+    return { ok: true, path: draftSaveFile() };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('save:readDraft', async () => {
+  try {
+    return { ok: true, path: draftSaveFile(), text: await fs.promises.readFile(draftSaveFile(), 'utf8') };
+  } catch {
+    return { ok: false, path: draftSaveFile() };
+  }
+});
+
+ipcMain.handle('save:clearDraft', async () => {
+  try {
+    await fs.promises.unlink(draftSaveFile());
+  } catch {
+    /* no draft file: nothing to clear */
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('save:writeProject', async (_event, title, text) => {
+  try {
+    const base =
+      String(title || 'project')
+        .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
+        .trim()
+        .slice(0, 80) || 'project';
+    const file = path.join(savesDir(), `${base}.karaoke.json`);
+    await writeAtomic(file, String(text ?? ''));
+    return { ok: true, path: file };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('save:reveal', async () => {
+  try {
+    await fs.promises.mkdir(savesDir(), { recursive: true });
+    await shell.openPath(savesDir());
+    return { ok: true, path: savesDir() };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1560,

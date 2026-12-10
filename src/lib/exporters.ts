@@ -1,6 +1,6 @@
-import { resolveRowStyle, rowOf, type Align, type Line, type Project } from '../types';
-import { formatLrcTime, formatTimecode } from './utils';
-import { distributeWords } from './parsers';
+import { resolveRowStyle, rowOf, type Align, type Line, type LyricRow, type Project } from '../types';
+import { arrangeRows, formatLrcTime, formatTimecode } from './utils';
+import { alignWords, distributeWords } from './parsers';
 
 const escXml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -111,21 +111,60 @@ function assTime(t: number): string {
 /** Override blocks use braces and backslashes, so the lyric text must not contain them. */
 const assText = (s: string): string => s.replace(/\\/g, '').replace(/[{}]/g, '').replace(/\r?\n/g, '\\N');
 
-/** `{\k}` runs in centiseconds: gaps between words stay on the base colour. */
+/**
+ * `{\k}` runs in centiseconds. Every character of the line is written back, so
+ * the words stay separated the way the lyric was authored — ASS has no implied
+ * spaces between karaoke runs, and joining them produced "Mỗiđêmdài…".
+ */
 function assKaraoke(line: Line): string {
   const words = line.words.length > 1 ? line.words : distributeWords(line.text, line.start, line.end);
-  let cursor = line.start;
+  const pairs = words
+    .map((word) => ({ word, label: word.text.replace(/\s+/g, ' ').trim() }))
+    .filter((p) => p.label !== '');
   const parts: string[] = [];
-  for (const w of words) {
-    const start = Number.isFinite(w.start) ? w.start : cursor;
+  let clock = line.start;
+
+  const timing = (w: Line['words'][number]) => {
+    const start = Number.isFinite(w.start) ? w.start : clock;
     const end = Math.max(start + 0.01, Number.isFinite(w.end) ? w.end : start + 0.2);
-    const gap = Math.round((start - cursor) * 100);
-    if (gap > 0) parts.push(`{\\k${gap}}`);
-    const dur = Math.max(1, Math.round((end - start) * 100));
-    parts.push(`{\\k${dur}}${assText(w.text)}`);
-    cursor = end;
+    return { start, end, dur: Math.max(1, Math.round((end - start) * 100)) };
+  };
+
+  const walk = alignWords(
+    line.text,
+    pairs.map((p) => p.label),
+  );
+  if (!walk) {
+    // The text no longer matches the syllables: keep a space between the runs
+    // rather than fusing every syllable into one word.
+    pairs.forEach(({ word, label }, i) => {
+      const { dur } = timing(word);
+      parts.push(`{\\k${dur}}${i === 0 ? '' : ' '}${assText(label)}`);
+    });
+    return parts.join('');
   }
+
+  pairs.forEach(({ word, label }, i) => {
+    const { end } = timing(word);
+    const lead = walk.gaps[i];
+    const dur = Math.max(0, Math.round((end - clock) * 100));
+    // The gap before a word (its space) is timed with that word, so the text
+    // stays exactly as authored and no `{\k0}` runs appear between syllables.
+    parts.push(`{\\k${dur}}${assText(lead + label)}`);
+    clock = Math.max(clock, end);
+  });
+  if (walk.tail) parts.push(assText(walk.tail));
   return parts.join('');
+}
+
+/**
+ * Which row each line is drawn on in an exported file. When the project keeps
+ * everything on one row the preview still shows two lines, so the export
+ * alternates them — otherwise a two-line song collapses onto one line.
+ */
+function exportRows(lines: Line[]): Map<string, LyricRow> {
+  if (new Set(lines.map(rowOf)).size > 1) return new Map(lines.map((l) => [l.id, rowOf(l)]));
+  return new Map(arrangeRows(lines).map((l) => [l.id, rowOf(l)]));
 }
 
 /**
@@ -162,7 +201,7 @@ export function toASS(lines: Line[], project: Project): string {
       1,
       st.strokeEnabled ? Math.max(0, Math.round(st.strokeWidth)) : 0,
       shadow,
-      ASS_ALIGN[resolveRowStyle(st, row).rows?.[row]?.align ?? st.align],
+      ASS_ALIGN[st.rows?.[row]?.align ?? st.align],
       10,
       10,
       10,
@@ -170,19 +209,42 @@ export function toASS(lines: Line[], project: Project): string {
     ].join(',');
   };
 
-  const events = items.map((line) => {
-    const row = rowOf(line);
+  const rows = exportRows(items);
+  const place = (line: Line) => {
+    const row = rows.get(line.id) ?? 0;
     const own = st.rows?.[row];
-    const eff = resolveRowStyle(st, row);
-    const align = own?.align ?? st.align;
-    const x = Math.round(own?.x ?? st.posX);
-    const y = Math.round(own?.y ?? st.posY + row * st.fontSize * st.lineGap);
-    const overrides: string[] = [`\\an${ASS_ALIGN[align]}`, `\\pos(${x},${y})`];
+    return {
+      row,
+      align: own?.align ?? st.align,
+      x: Math.round(own?.x ?? st.posX),
+      y: Math.round(own?.y ?? st.posY + row * st.fontSize * st.lineGap),
+      styleName: (own?.label || `Row ${row + 1}`).replace(/[,\r\n]/g, ' ').trim() || `Row ${row + 1}`,
+    };
+  };
+
+  const events: string[] = [];
+  items.forEach((line, i) => {
+    const at = place(line);
+    const placement = `\\an${ASS_ALIGN[at.align]}\\pos(${at.x},${at.y})`;
+    const overrides = [placement];
     if (st.transition !== 'none' && (st.fadeIn > 0 || st.fadeOut > 0)) {
       overrides.push(`\\fad(${Math.round(st.fadeIn)},${Math.round(st.fadeOut)})`);
     }
-    const styleName = (own?.label || `Row ${row + 1}`).replace(/[,\r\n]/g, ' ').trim() || `Row ${row + 1}`;
-    return `Dialogue: 0,${assTime(line.start)},${assTime(line.end)},${styleName},,0,0,0,,{${overrides.join('')}}${assKaraoke(line)}`;
+
+    // A two-line layout shows the upcoming line on the free row while the
+    // current one is sung; without this event only one line is ever visible.
+    const prev = i > 0 ? items[i - 1] : null;
+    const prevRow = prev ? rows.get(prev.id) : undefined;
+    if (prev && prevRow != null && prevRow !== at.row && prev.start < line.start - 0.2) {
+      events.push(
+        `Dialogue: 0,${assTime(prev.start)},${assTime(line.start)},${at.styleName},,0,0,0,,` +
+          `{${placement}\\alpha&H80&\\fscx70\\fscy70\\fad(120,0)}${assText(line.text)}`,
+      );
+    }
+
+    events.push(
+      `Dialogue: 1,${assTime(line.start)},${assTime(line.end)},${at.styleName},,0,0,0,,{${overrides.join('')}}${assKaraoke(line)}`,
+    );
   });
 
   const header = [

@@ -746,6 +746,8 @@ kbd {
 
 /* Hidden on desktop; the editor shows every panel at once there. */
 .mobile-tabs { display: none; }
+/* Phone-only chrome: the compact header and the round tap button. */
+.phone-head, .tap-bubble { display: none; }
 
 @media (max-width: 860px) {
   body { font-size: 13.5px; }
@@ -843,7 +845,10 @@ kbd {
     border-radius: 0;
     background: transparent;
     color: var(--muted);
-    font-size: 11px;
+    font-size: 10.5px;
+    padding: 0 2px;
+    white-space: normal;
+    line-height: 1.2;
   }
   .mobile-tabs button span { font-size: 17px; line-height: 1; }
   .mobile-tabs button.on { color: #fff; background: #2b2b31; box-shadow: inset 0 2px 0 var(--accent); }
@@ -879,4 +884,372 @@ kbd {
   .yt-row img { width: 84px; height: 47px; }
 
   body { padding-bottom: env(safe-area-inset-bottom); }
+
+  /* ---------------------------------------------------- phone look (dark + red) */
+
+  /* Same idea as the reference phone app: near-black page, rounded cards,
+     one red accent for the active tab and the main action. */
+  :root {
+    --bg: #0f0f13;
+    --panel: #1a1a20;
+    --panel-2: #24242b;
+    --panel-3: #15151a;
+    --border: #2e2e37;
+    --border-soft: #262630;
+    --text: #f1f1f4;
+    --muted: #9494a1;
+    --accent: #e5484d;
+    --accent-soft: #7d2024;
+    --accent-2: #ff8a3d;
+  }
+
+  body { background: var(--bg); }
+  button { border-radius: 9px; }
+  input, select, textarea { border-radius: 9px; }
+
+  .menubar {
+    height: 40px;
+    background: #141419;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .menubar .brand { font-size: 12.5px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; flex: none; }
+  .menubar .brand .dot {
+    width: 10px; height: 10px;
+    background: linear-gradient(135deg, #ff6469, #c41f24);
+    box-shadow: 0 0 10px rgba(229, 72, 77, 0.8);
+  }
+  .menu-item > button { padding: 9px 9px; font-size: 13px; color: var(--muted); border-radius: 8px; }
+  .menu-item > button:hover { color: var(--text); background: var(--panel-2); }
+  .menu-drop { top: 40px; border-radius: 12px; background: #202027; }
+
+  /* Compact editor header: back to the project list, title, save. */
+  .phone-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+    padding: 8px 10px;
+    background: linear-gradient(180deg, #1d1d24, #17171d);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .phone-head .ph-back,
+  .phone-head .ph-save {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px; height: 38px;
+    flex: none;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    font-size: 20px;
+    line-height: 1;
+    color: var(--text);
+  }
+  .phone-head .ph-save {
+    font-size: 17px;
+    background: linear-gradient(160deg, #f2595e, #c22227);
+    border-color: #ff6b70;
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(229, 72, 77, 0.35);
+  }
+  .phone-head .ph-back:active, .phone-head .ph-save:active { transform: scale(0.95); }
+  .phone-head .ph-title { flex: 1; min-width: 0; }
+  .phone-head .ph-title b {
+    display: block;
+    font-size: 14.5px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone-head .ph-title small {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Panels become rounded cards with a small gap between them. */
+  /* The header already names the app, so the menus get the whole bar. */
+  .phone-head ~ .menubar .brand { display: none; }
+
+  .workspace { padding: 8px; gap: 8px; background: var(--bg); }
+  .workspace > .panel {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .panel.center { background: var(--panel-3); }
+
+  .panel-head {
+    background: transparent;
+    border-bottom: 1px solid var(--border-soft);
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+  }
+  .panel-head button { color: var(--text); text-transform: none; letter-spacing: 0; }
+
+  /* Preview: flat letterbox instead of the desktop glow. */
+  .stage-wrap { padding: 10px; background: #101015; }
+
+  /* Transport card with a round red play button. */
+  .transport {
+    margin: 0 8px 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel-2);
+  }
+  .transport .play {
+    width: 46px; height: 46px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 15px;
+    background: linear-gradient(160deg, #f2595e, #c22227);
+    border-color: #ff6b70;
+    box-shadow: 0 6px 18px rgba(229, 72, 77, 0.35);
+  }
+  .transport .play:hover { background: linear-gradient(160deg, #ff6b70, #d02a2f); }
+  .transport .play:active { transform: scale(0.96); }
+  .transport .timecode { font-size: 14px; }
+
+  /* Big round tap button, like the reference app. */
+  .tap-bubble {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: fixed;
+    right: 16px;
+    bottom: calc(178px + env(safe-area-inset-bottom));
+    width: 104px; height: 104px;
+    padding: 12px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 36%, #ff6469 0%, #e5484d 46%, #9f1216 100%);
+    border: 5px solid rgba(255, 120, 124, 0.22);
+    box-shadow: 0 12px 30px rgba(229, 72, 77, 0.45), inset 0 -10px 18px rgba(0, 0, 0, 0.3);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    white-space: normal;
+    line-height: 1.25;
+    text-align: center;
+    z-index: 55;
+  }
+  .tap-bubble span { display: block; }
+  .tap-bubble small {
+    display: block;
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: 500;
+    opacity: 0.85;
+  }
+  .tap-bubble:active { transform: scale(0.95); }
+  /* The timeline keeps its own Tap button in the toolbar. */
+  .app[data-pane="timeline"] .tap-bubble { display: none; }
+
+  /* Inspector tabs: quiet labels with a red underline on the active one. */
+  .tabs {
+    padding: 4px 10px 0;
+    gap: 2px;
+    background: transparent;
+    border-bottom: 1px solid var(--border-soft);
+    overflow-x: auto;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 10px 12px 9px;
+    font-size: 13px;
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+  .tabs button.on {
+    background: transparent;
+    border: none;
+    color: #fff;
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .group > summary { color: var(--accent); font-weight: 600; letter-spacing: 0.1em; }
+  .row-group { border-radius: 10px; background: #1f1f26; }
+  .field > label { color: #b9b9c6; }
+
+  .lyric-row.selected { background: rgba(229, 72, 77, 0.16); }
+  .lyric-row.active { box-shadow: inset 3px 0 0 var(--accent); }
+  .lyric-row .words { color: var(--accent-2); }
+
+  /* Timeline and its toolbar join the same card look. */
+  .bottom {
+    margin: 0 8px 8px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .tl-toolbar { background: var(--panel-2); border-bottom: 1px solid var(--border-soft); }
+  .tl-toolbar button { border-radius: 9px; }
+  .tl-toolbar button.on {
+    background: linear-gradient(160deg, #f2595e, #c22227);
+    border-color: #ff6b70;
+    color: #fff;
+  }
+
+  /* Bottom nav: red mark on the active tab. */
+  .mobile-tabs { background: #141419; border-top: 1px solid var(--border-soft); }
+  .mobile-tabs button { color: #7f7f8d; border-radius: 0; }
+  .mobile-tabs button.on {
+    color: #fff;
+    background: rgba(229, 72, 77, 0.12);
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .mobile-tabs button.on span { color: var(--accent); }
+
+  /* Launch screen follows the same accent. */
+  .welcome { background: radial-gradient(circle at 20% 0%, rgba(229, 72, 77, 0.16), transparent 60%), #101014; }
+  .welcome-brand .dot {
+    background: linear-gradient(135deg, #ff6469, #c41f24);
+    box-shadow: 0 0 24px rgba(229, 72, 77, 0.55);
+  }
+  .hero-action.primary {
+    background: linear-gradient(160deg, #e5484d, #a31418);
+    border-color: #ff6b70;
+  }
+  .hero-action.primary .hero-icon { color: #fff; }
+  .welcome-projects { background: #15151a; border-top-color: var(--border-soft); }
+  .project-card { border-radius: 10px; }
+  .project-card.draft { border-left-color: var(--accent-2); background: #2a2320; }
+
+  .dialog { border-radius: 16px 16px 0 0; background: var(--panel); }
+  .dialog h2 { background: #1d1d24; font-weight: 700; }
+  .dialog .foot { background: #1d1d24; }
+}
+
+/* ------------------------------------------------- phone, held sideways */
+
+/* Landscape keeps the whole bar to one row and puts the preview beside the
+   open panel, so the width of the screen is used instead of stacked blocks. */
+@media (orientation: landscape) and (max-width: 1000px) {
+  body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: 0;
+  }
+
+  /* The menus carry the title, so the extra header row is dropped. */
+  .phone-head { display: none; }
+  .menubar { height: 34px; }
+  .menu-item > button { padding: 7px 9px; font-size: 12.5px; }
+  .menu-drop { top: 34px; max-height: 76vh; }
+
+  /* The title is hidden on the launch screen, so the name is not shown twice. */
+  .menubar .docname { display: none; }
+  .phone-head ~ .menubar .docname { display: block; font-size: 11.5px; }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    padding: 6px;
+    gap: 6px;
+  }
+  .workspace > .panel { border-radius: 12px; }
+  .workspace > .panel.center { display: flex; grid-column: 1; grid-row: 1; position: relative; }
+  .app[data-pane="lyrics"] .workspace > .panel.left { display: flex; grid-column: 2; grid-row: 1; }
+  .app[data-pane="style"] .workspace > .panel.right { display: flex; grid-column: 2; grid-row: 1; }
+  .app[data-pane="preview"] .workspace,
+  .app[data-pane="timeline"] .workspace { grid-template-columns: minmax(0, 1fr); }
+
+  .stage-wrap { padding: 6px; }
+  .transport {
+    height: auto;
+    margin: 0 6px 6px;
+    padding: 6px 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .transport .play { width: 36px; height: 36px; font-size: 12px; flex: none; }
+  .transport .seek { flex-basis: auto; order: 0; min-width: 50px; }
+  .transport .timecode { font-size: 11.5px; min-width: 0; white-space: nowrap; }
+
+  /* The round tap button floats in the corner of the picture panel. */
+  .tap-bubble {
+    display: flex;
+    position: absolute;
+    right: 12px;
+    bottom: 66px;
+    width: 80px; height: 80px;
+    border-width: 4px;
+    padding: 6px;
+    font-size: 10px;
+  }
+  .tap-bubble small { margin-top: 1px; font-size: 9px; }
+  /* The timeline toolbar has its own Tap button. */
+  .app[data-pane="timeline"] .tap-bubble { display: none; }
+
+  /* Bottom nav becomes one thin row of labels. */
+  .mobile-tabs { height: calc(44px + env(safe-area-inset-bottom)); }
+  .mobile-tabs button { flex-direction: row; gap: 6px; height: 44px; font-size: 12px; }
+  .mobile-tabs button span { font-size: 14px; }
+
+  .panel-head { height: 32px; }
+  .panel-head button { min-height: 26px; padding: 4px 8px; font-size: 11.5px; }
+  .list-head { height: 24px; font-size: 11px; }
+  .lyric-row { height: 38px; }
+  .lyric-row input { padding: 5px 4px; font-size: 12.5px; }
+  .lyric-row .row-badge { height: 24px; font-size: 11px; line-height: 22px; }
+
+  .tabs { padding: 2px 8px 0; }
+  .tabs button { padding: 7px 10px; font-size: 12.5px; }
+  .inspector-body { padding: 8px 10px; }
+  .field { grid-template-columns: 92px minmax(0, 1fr); min-height: 32px; margin-bottom: 2px; }
+  .field input, .field select { padding: 4px 6px; font-size: 12.5px; min-height: 28px; }
+  .field input[type="color"] { width: 42px; height: 28px; }
+  .group > summary { padding: 5px 2px; }
+  button.mini { padding: 5px 9px; font-size: 12px; }
+
+  .bottom { margin: 0 6px 6px; }
+  .tl-toolbar { min-height: 38px; padding: 4px 6px; }
+  .tl-toolbar button { padding: 5px 9px; font-size: 12px; }
+  .tl-canvas-wrap, .tl-canvas-wrap canvas { height: 128px; }
+
+  /* Timeline open: drop the empty picture and give the tracks the height. */
+  .app[data-pane="timeline"] .workspace { flex: none; }
+  .app[data-pane="timeline"] .stage-wrap { display: none; }
+  .app[data-pane="timeline"] .bottom { flex: 1 1 auto; min-height: 0; }
+  .app[data-pane="timeline"] .tl-canvas-wrap { margin: auto 0; }
+
+  .toast { bottom: calc(56px + env(safe-area-inset-bottom)); }
+
+  .overlay { align-items: center; }
+  .dialog { width: 92vw; max-width: 92vw; max-height: 94vh; border-radius: 14px; }
+  .dialog h2 { padding: 10px 14px; }
+  .dialog .body { padding: 10px 14px; }
+  .dialog .foot { padding: 8px 14px; }
+  .dialog textarea { min-height: 120px; }
+  .yt-results { max-height: 150px; }
+
+  /* Launch screen: quick actions left, saved projects right. */
+  .welcome {
+    grid-template-columns: minmax(0, 1.45fr) minmax(240px, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .welcome-hero { padding: 14px 16px; gap: 10px; overflow-y: auto; }
+  .welcome-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .hero-action { padding: 10px; }
+  .welcome-brand .dot { width: 34px; height: 34px; border-radius: 9px; }
+  .welcome-brand h1 { font-size: 18px; }
+  .welcome-projects { border-left: 1px solid var(--border-soft); border-top: none; }
+  .project-card { padding: 7px 9px; }
 }

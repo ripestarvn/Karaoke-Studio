@@ -6,6 +6,7 @@
  * Nothing is bundled with the app: the soundfont (and the samples inside it) stay
  * on the user's machine, so the build carries no third-party sample licence.
  */
+import { parseSf2 } from './sf2';
 
 export interface DlsWave {
   data: Int16Array;
@@ -39,7 +40,14 @@ export interface DlsSoundfont {
 
 /** Bridge exposed by electron/preload.cjs; absent in a plain browser. */
 export interface SoundfontBridge {
-  load(): Promise<{ ok: boolean; name?: string; data?: Uint8Array; error?: string }>;
+  /** Bytes of the selected soundfont (custom .sf2/.dls, else Windows gm.dls). */
+  load(): Promise<{ ok: boolean; name?: string; path?: string; custom?: boolean; data?: Uint8Array; error?: string }>;
+  /** Ask the user for another .sf2 / .dls bank and remember it. */
+  choose(): Promise<{ ok: boolean; canceled?: boolean; name?: string; path?: string; data?: Uint8Array; error?: string }>;
+  /** Forget the chosen bank and go back to Windows gm.dls. */
+  reset(): Promise<{ ok: boolean; name?: string; path?: string; data?: Uint8Array; error?: string }>;
+  /** Name of the active bank, read without loading the samples. */
+  info(): Promise<{ ok: boolean; name?: string; path?: string; custom?: boolean }>;
 }
 
 declare global {
@@ -176,9 +184,18 @@ export function parseDls(bytes: Uint8Array): DlsSoundfont {
 
 let cached: Promise<DlsSoundfont> | null = null;
 
+function parseSoundfontBytes(bytes: Uint8Array): DlsSoundfont {
+  if (bytes.length >= 12) {
+    const header = String.fromCharCode(...bytes.subarray(0, 12));
+    if (header.startsWith('RIFF') && header.includes('sfbk')) return parseSf2(bytes);
+  }
+  return parseDls(bytes);
+}
+
 /**
- * Load the soundfont installed on this Windows machine once per session.
- * Desktop only: a browser has no way to open `gm.dls`.
+ * Load the soundfont chosen on this computer once per session: a custom
+ * .sf2 / .dls the user picked, or the General MIDI bank Windows ships.
+ * Desktop only: a browser has no way to open a soundfont file.
  */
 export function loadWindowsSoundfont(): Promise<DlsSoundfont> {
   if (!cached) {
@@ -187,9 +204,9 @@ export function loadWindowsSoundfont(): Promise<DlsSoundfont> {
       if (!bridge) throw new Error('The Windows MIDI soundfont is only available in the desktop app.');
       const result = await bridge.load();
       if (!result?.ok || !result.data) {
-        throw new Error(result?.error || 'The Windows MIDI soundfont (gm.dls) could not be read.');
+        throw new Error(result?.error || 'The MIDI soundfont could not be read.');
       }
-      return parseDls(new Uint8Array(result.data));
+      return parseSoundfontBytes(new Uint8Array(result.data));
     })();
     cached.catch(() => {
       cached = null;
@@ -198,7 +215,53 @@ export function loadWindowsSoundfont(): Promise<DlsSoundfont> {
   return cached;
 }
 
-/** True when the desktop shell can hand over the Windows soundfont. */
+/** Drop the parsed bank so the next render reads the newly chosen file. */
+export function resetSoundfontCache(): void {
+  cached = null;
+}
+
+/** Ask the user for another soundfont; resolves with its name when it loads. */
+export async function chooseSoundfont(): Promise<{ name: string; custom: boolean }> {
+  const bridge = typeof window !== 'undefined' ? window.karaokeSoundfont : undefined;
+  if (!bridge) throw new Error('Another soundfont can only be loaded in the desktop app.');
+  const result = await bridge.choose();
+  if (result?.canceled) return { name: '', custom: false };
+  if (!result?.ok || !result.data) throw new Error(result?.error || 'That soundfont could not be read.');
+  // Validate before remembering it in the UI; drop a bank the parser rejects so
+  // later renders keep using the previous soundfont.
+  try {
+    parseSoundfontBytes(new Uint8Array(result.data));
+  } catch (error) {
+    await bridge.reset().catch(() => undefined);
+    throw error;
+  }
+  resetSoundfontCache();
+  return { name: result.name || 'soundfont', custom: true };
+}
+
+/** Go back to the bank Windows ships with. */
+export async function resetSoundfont(): Promise<string> {
+  const bridge = typeof window !== 'undefined' ? window.karaokeSoundfont : undefined;
+  if (!bridge) throw new Error('The soundfont can only be changed in the desktop app.');
+  const result = await bridge.reset();
+  if (!result?.ok) throw new Error(result?.error || 'The Windows soundfont could not be restored.');
+  resetSoundfontCache();
+  return result.name || 'gm.dls';
+}
+
+/** Name of the active soundfont (no samples read). */
+export async function soundfontInfo(): Promise<{ name: string; custom: boolean }> {
+  const bridge = typeof window !== 'undefined' ? window.karaokeSoundfont : undefined;
+  if (!bridge) return { name: '', custom: false };
+  try {
+    const result = await bridge.info();
+    return { name: result?.name || '', custom: !!result?.custom };
+  } catch {
+    return { name: '', custom: false };
+  }
+}
+
+/** True when the desktop shell can supply a MIDI soundfont. */
 export function soundfontBridgeAvailable(): boolean {
   return typeof window !== 'undefined' && !!window.karaokeSoundfont;
 }

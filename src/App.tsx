@@ -19,6 +19,7 @@ import {
 import { distributeWords, parseLyricsFile, parsePlainText } from './lib/parsers';
 import { decodeTextBytes, midiLyricsToLines, parseMidi, type ParsedMidi } from './lib/midi';
 import { renderMidiAudioFile, soundfontBridgeAvailable } from './lib/midiAudio';
+import { chooseSoundfont, resetSoundfont, soundfontInfo } from './lib/dls';
 import { toASS, toKRC, toLRC, toSRT, toSRTStyled, toTTML } from './lib/exporters';
 import { decodeKasBytes, encodeKasText, parseKAS, toKAS } from './lib/kas';
 import { canvasToPng, recordVideo } from './lib/videoExport';
@@ -36,6 +37,9 @@ import { applyLanguage, setLang, t, useLang } from './lib/i18n';
 import { Welcome } from './components/Welcome';
 import { YouTubeDialog } from './components/YouTubeDialog';
 import { StemDialog } from './components/StemDialog';
+import { SettingsDialog } from './components/SettingsDialog';
+import { midiVisualizerHit } from './lib/midiOverlays';
+import { loadSettings, saveSettings, settingsToStyle, type AppSettings } from './lib/settings';
 import {
   deleteProject as deleteLibraryProject,
   listProjects,
@@ -164,7 +168,12 @@ function Dialog({
 
 export default function App() {
   const lang = useLang();
-  const [project, setProject] = useState<Project>(createProject);
+  /** Preferences that outlive one project: fonts, timing, MIDI overlays. */
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const [project, setProject] = useState<Project>(() => {
+    const base = createProject();
+    return { ...base, style: { ...base.style, ...settingsToStyle(loadSettings()) } };
+  });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [background, setBackground] = useState<BackgroundMedia>({ kind: 'none', name: '' });
   const [audioName, setAudioName] = useState('');
@@ -196,6 +205,10 @@ export default function App() {
   const [ytOpen, setYtOpen] = useState(false);
   /** Vocal / instrumental separation dialog. */
   const [stemOpen, setStemOpen] = useState(false);
+  /** One dialog for language, fonts, colours, lyric timing and MIDI options. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Name of the active MIDI soundfont (a chosen .sf2/.dls, or Windows gm.dls). */
+  const [soundfontName, setSoundfontName] = useState('');
   /** A parsed .mid / .kar waiting for the melody channel and lyric choice. */
   const [midiImport, setMidiImport] = useState<{
     fileName: string;
@@ -242,6 +255,11 @@ export default function App() {
     refreshLibrary();
   }, [refreshLibrary]);
 
+  useEffect(() => {
+    if (!soundfontBridgeAvailable()) return;
+    void soundfontInfo().then((info) => setSoundfontName(info.name));
+  }, []);
+
   const audioInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
@@ -253,6 +271,27 @@ export default function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(''), 3600);
   }, []);
+
+  const chooseMidiSoundfont = useCallback(async () => {
+    try {
+      const result = await chooseSoundfont();
+      if (!result.custom) return;
+      setSoundfontName(result.name);
+      notify(`Soundfont: ${result.name}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'That soundfont could not be read.');
+    }
+  }, [notify]);
+
+  const useWindowsSoundfont = useCallback(async () => {
+    try {
+      const name = await resetSoundfont();
+      setSoundfontName(name);
+      notify(`Soundfont: ${name}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'The Windows soundfont could not be restored.');
+    }
+  }, [notify]);
 
   // The phone build reports file saves through a DOM event, because the save
   // helpers live in utils and have no access to the toast state.
@@ -460,6 +499,42 @@ export default function App() {
 
   const updateStyle = useCallback((patch: Partial<Style>) => {
     setProject((p) => ({ ...p, style: { ...p.style, ...patch } }));
+  }, []);
+
+  /**
+   * A preference is saved for this computer and also applied to the open
+   * project, so changing the font or the background colour shows at once.
+   */
+  const applySettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        saveSettings(next);
+        return next;
+      });
+      const style: Partial<Style> = {};
+      if (patch.defaultFont !== undefined) style.fontFamily = patch.defaultFont;
+      if (patch.bgColor !== undefined) style.bgColor = patch.bgColor;
+      if (patch.lineLeadIn !== undefined) style.lineLeadIn = patch.lineLeadIn;
+      if (patch.holdTime !== undefined) style.holdTime = patch.holdTime;
+      if (patch.fadeEnabled !== undefined) style.fadeEnabled = patch.fadeEnabled;
+      if (patch.fadeIn !== undefined) style.fadeIn = patch.fadeIn;
+      if (patch.fadeOut !== undefined) style.fadeOut = patch.fadeOut;
+      if (patch.showMidiVisualizer !== undefined) style.showMidiVisualizer = patch.showMidiVisualizer;
+      if (patch.showNoteHighway !== undefined) style.showNoteHighway = patch.showNoteHighway;
+      if (Object.keys(style).length) updateStyle(style);
+    },
+    [updateStyle],
+  );
+
+  /** Click on the channel card in the preview: mute or unmute that channel. */
+  const toggleMidiMute = useCallback((channel: number) => {
+    setProject((p) => {
+      if (!p.midi) return p;
+      const muted = p.midi.muted ?? [];
+      const next = muted.includes(channel) ? muted.filter((c) => c !== channel) : [...muted, channel];
+      return { ...p, midi: { ...p.midi, muted: next } };
+    });
   }, []);
 
   const updateLine = useCallback((id: string, patch: Partial<Line>) => {
@@ -769,14 +844,22 @@ export default function App() {
       ...p,
       title: p.title === 'Untitled' ? baseName(fileName) : p.title,
       lines: next,
-      midi: { fileName, channel, channels: song.channels, notes: song.notes },
+      midi: {
+        fileName,
+        channel,
+        channels: song.channels,
+        notes: song.notes,
+        bpm: song.bpm,
+        beatsPerBar: song.beatsPerBar,
+        muted: [],
+      },
     }));
     setSelectedId(next[0]?.id ?? null);
     setMidiImport(null);
 
     let audioNote = '';
     if (renderAudio && song.notes.length) {
-      setBusyLabel('Rendering audio from the Windows soundfont…');
+      setBusyLabel('Rendering audio from the soundfont…');
       // Let the label paint before the synchronous render blocks the thread.
       await new Promise((resolve) => setTimeout(resolve, 30));
       try {
@@ -786,7 +869,7 @@ export default function App() {
         audioDataRef.current = await fileToDataUrl(file);
         setAudioName(file.name);
         setNow(0);
-        audioNote = ` · audio track rendered from the Windows soundfont (${result.duration.toFixed(1)}s)`;
+        audioNote = ` · audio track rendered from ${soundfontName || 'the soundfont'} (${result.duration.toFixed(1)}s)`;
       } catch (error) {
         audioNote = ` · soundfont render failed: ${error instanceof Error ? error.message : 'unknown error'}`;
       } finally {
@@ -798,7 +881,7 @@ export default function App() {
         song.channels.length === 1 ? '' : 's'
       }${next.length ? `, ${next.length} lyric lines` : ', no lyrics'} — pick the melody channel under the waveform.${audioNote}`,
     );
-  }, [midiImport, notify, engine, volume]);
+  }, [midiImport, notify, engine, volume, soundfontName]);
 
   const setMidiChannel = useCallback((channel: number) => {
     setProject((p) => (p.midi ? { ...p, midi: { ...p.midi, channel } } : p));
@@ -920,6 +1003,11 @@ export default function App() {
                 channel: Number(n.channel) || 0,
                 velocity: Number(n.velocity) || 100,
               })),
+              bpm: Number(raw.midi.bpm) || undefined,
+              beatsPerBar: Number(raw.midi.beatsPerBar) || undefined,
+              muted: Array.isArray(raw.midi.muted)
+                ? raw.midi.muted.map((c) => Number(c) || 0)
+                : [],
             }
           : undefined;
         setProject({
@@ -1039,7 +1127,8 @@ export default function App() {
     if (projectRef.current.lines.length && !window.confirm('Discard the current project?')) return;
     engine.pause();
     engine.seek(0);
-    setProject(createProject());
+    const fresh = createProject();
+    setProject({ ...fresh, style: { ...fresh.style, ...settingsToStyle(settings) } });
     setSelectedId(null);
     setAudioName('');
     setBackground({ kind: 'none', name: '' });
@@ -1050,7 +1139,7 @@ export default function App() {
     setDocId('');
     setWelcome(false);
     notify('New project.');
-  }, [engine, notify]);
+  }, [engine, notify, settings]);
 
   /* --------------------------------------------------------------- export */
 
@@ -1171,6 +1260,11 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveProject();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen(true);
         return;
       }
       if (e.code === 'Space') {
@@ -1311,8 +1405,10 @@ export default function App() {
         ],
       },
       {
-        title: 'Language',
+        title: 'Settings',
         items: [
+          { label: 'Settings…', hint: 'Ctrl+,', onClick: () => setSettingsOpen(true) },
+          { sep: true },
           { label: `${lang === 'en' ? '✓ ' : ''}English`, onClick: () => setLang('en') },
           { label: `${lang === 'vi' ? '✓ ' : ''}Tiếng Việt`, onClick: () => setLang('vi') },
         ],
@@ -1374,6 +1470,28 @@ export default function App() {
 
   return (
     <div className="app" data-pane={pane}>
+      {/* Phone only: a compact header with a way back to the project list. */}
+      {!welcome && (
+        <div className="phone-head">
+          <button
+            className="ph-back"
+            aria-label="My projects"
+            onClick={() => {
+              refreshLibrary();
+              setWelcome(true);
+            }}
+          >
+            ‹
+          </button>
+          <div className="ph-title">
+            <b>{project.title || 'Untitled'}</b>
+            <small>{audioName || t('no audio')}</small>
+          </div>
+          <button className="ph-save" aria-label="Save project" onClick={() => void saveProject()}>
+            ⤓
+          </button>
+        </div>
+      )}
       <MenuBar menus={menus} documentName={`${project.title}${audioName ? ' — ' + audioName : ''}`} />
 
       {welcome ? (
@@ -1414,7 +1532,17 @@ export default function App() {
         />
 
         <div className="panel center">
-          <Preview project={project} background={background} engine={engine} hasLines={project.lines.length > 0} />
+          <Preview
+            project={project}
+            background={background}
+            engine={engine}
+            hasLines={project.lines.length > 0}
+            onCanvasClick={(x, y) => {
+              if (!project.midi || !project.style.showMidiVisualizer) return;
+              const channel = midiVisualizerHit(project, x, y);
+              if (channel != null) toggleMidiMute(channel);
+            }}
+          />
           <Transport
             now={now}
             duration={engine.duration}
@@ -1431,6 +1559,17 @@ export default function App() {
             onSeek={seek}
             onVolume={setVol}
           />
+          {/* Phone only: the big round tap button, like the reference app. */}
+          <button
+            className="tap-bubble"
+            onClick={() => {
+              if (tapMode === 'off') setTapMode('line');
+              else tap();
+            }}
+          >
+            <span>{t('Tap to the beat')}</span>
+            <small>{tapMode === 'off' ? t('turn on') : tapMode === 'line' ? t('Line tap') : t('Word tap')}</small>
+          </button>
         </div>
 
         <Inspector project={project} onStyle={updateStyle} />
@@ -1587,7 +1726,7 @@ export default function App() {
           )}
           <div className="muted">
             A MIDI file never plays by itself: it only draws the melody and holds the lyrics. The sound has to
-            come from an audio file — the desktop build can render one with the Windows soundfont (gm.dls).
+            come from an audio file — the desktop build can render one with a MIDI soundfont.
           </div>
           {midiImport.song.notes.length > 0 && (
             <label className="chk">
@@ -1598,9 +1737,22 @@ export default function App() {
                 onChange={(e) => setMidiImport({ ...midiImport, renderAudio: e.target.checked })}
               />
               {soundfontBridgeAvailable()
-                ? 'Render an audio track from the Windows soundfont (gm.dls) and load it as the audio file'
-                : "Windows soundfont render is only available in the desktop app"}
+                ? 'Render an audio track from the soundfont and load it as the audio file'
+                : 'Soundfont render is only available in the desktop app'}
             </label>
+          )}
+          {midiImport.song.notes.length > 0 && soundfontBridgeAvailable() && (
+            <div className="row">
+              <div className="muted">
+                Soundfont: <b>{soundfontName || 'Windows gm.dls'}</b>
+              </div>
+              <button type="button" className="mini" onClick={chooseMidiSoundfont}>
+                Choose .sf2 / .dls…
+              </button>
+              <button type="button" className="mini" onClick={useWindowsSoundfont}>
+                Use Windows gm.dls
+              </button>
+            </div>
           )}
         </Dialog>
       )}
@@ -1661,7 +1813,7 @@ export default function App() {
             <br />
             <kbd>Wheel</kbd> zoom timeline · drag lyric blocks to retime, drag their edges to trim.
           </div>
-          <div className="muted">Version 1.0.0 — offline, no upload: audio and video never leave this machine.</div>
+          <div className="muted">Version 1.0.4 — offline, no upload: audio and video never leave this machine.</div>
         </Dialog>
       )}
 
@@ -1680,6 +1832,19 @@ export default function App() {
             setWelcome(false);
             void onBackgroundChosen(file, 'video');
           }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsDialog
+          project={project}
+          settings={settings}
+          onSettings={applySettings}
+          soundfontName={soundfontName}
+          soundfontAvailable={soundfontBridgeAvailable()}
+          onChooseSoundfont={() => void chooseMidiSoundfont()}
+          onUseWindowsSoundfont={() => void useWindowsSoundfont()}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

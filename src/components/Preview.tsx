@@ -8,9 +8,11 @@ interface Props {
   background: BackgroundMedia;
   engine: AudioEngine;
   hasLines: boolean;
+  /** Click in project pixels, used by the MIDI channel card. */
+  onCanvasClick?: (x: number, y: number) => void;
 }
 
-export function Preview({ project, background, engine, hasLines }: Props) {
+export function Preview({ project, background, engine, hasLines, onCanvasClick }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -61,7 +63,18 @@ export function Preview({ project, background, engine, hasLines }: Props) {
   return (
     <div className="stage-wrap" ref={wrapRef}>
       <div className="stage" style={{ width: stageW, height: stageH }}>
-        <canvas ref={canvasRef} width={project.style.width} height={project.style.height} />
+        <canvas
+          ref={canvasRef}
+          width={project.style.width}
+          height={project.style.height}
+          onClick={(e) => {
+            if (!onCanvasClick) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = ((e.clientX - rect.left) / rect.width) * project.style.width;
+            const y = ((e.clientY - rect.top) / rect.height) * project.style.height;
+            onCanvasClick(x, y);
+          }}
+        />
         {!hasLines && background.kind === 'none' && (
           <div className="stage-empty">
             <strong>Import lyrics to get started</strong>

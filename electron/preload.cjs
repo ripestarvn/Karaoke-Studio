@@ -18,9 +18,18 @@ contextBridge.exposeInMainWorld('karaokeDraft', {
   reveal: () => ipcRenderer.invoke('save:reveal'),
 });
 
-// The General MIDI soundfont that ships with Windows, read from this machine.
+// The MIDI soundfont used for rendering: a .sf2 / .dls bank the user picked,
+// or the General MIDI bank that ships with Windows.
 contextBridge.exposeInMainWorld('karaokeSoundfont', {
   load: () => ipcRenderer.invoke('soundfont:load'),
+  info: () => ipcRenderer.invoke('soundfont:info'),
+  choose: () => ipcRenderer.invoke('soundfont:choose'),
+  reset: () => ipcRenderer.invoke('soundfont:reset'),
+});
+
+// Font families installed on this computer, for the font picker.
+contextBridge.exposeInMainWorld('karaokeFonts', {
+  list: () => ipcRenderer.invoke('fonts:list'),
 });
 
 // YouTube: search / browse and download audio or video with yt-dlp.

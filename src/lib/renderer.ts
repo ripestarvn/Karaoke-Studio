@@ -1,3 +1,4 @@
+import { drawMidiVisualizer, drawNoteHighway } from './midiOverlays';
 import {
   resolveRowStyle,
   rowOf,
@@ -172,7 +173,18 @@ function drawLine(
   line: Line,
   time: number,
   style: Style,
-  opts: { alpha: number; scale: number; y: number; karaoke: boolean; align: Align; x: number },
+  opts: {
+    alpha: number;
+    scale: number;
+    y: number;
+    karaoke: boolean;
+    align: Align;
+    x: number;
+    /** Time the line starts to appear (default: its start). */
+    appear?: number;
+    /** Time the line is gone (default: its end). */
+    leave?: number;
+  },
 ): void {
   const text = line.text;
   if (!text.trim()) return;
@@ -202,14 +214,17 @@ function drawLine(
 
   // Fade / Roll / Zoom: the fade times also drive the movement.
   const anim = style.transition ?? 'fade';
-  const fadeIn = anim === 'none' ? 0 : style.fadeIn / 1000;
-  const fadeOut = anim === 'none' ? 0 : style.fadeOut / 1000;
+  const fading = style.fadeEnabled !== false && anim !== 'none';
+  const fadeIn = fading ? style.fadeIn / 1000 : 0;
+  const fadeOut = fading ? style.fadeOut / 1000 : 0;
+  const appear = opts.appear ?? line.start;
+  const leave = opts.leave ?? line.end;
   let alpha = opts.alpha;
   let moveY = 0;
   let animScale = 1;
   if (opts.karaoke) {
-    const pIn = fadeIn > 0 ? Math.max(0, Math.min(1, (time - line.start) / fadeIn)) : 1;
-    const pOut = fadeOut > 0 ? Math.max(0, Math.min(1, (line.end - time) / fadeOut)) : 1;
+    const pIn = fadeIn > 0 ? Math.max(0, Math.min(1, (time - appear) / fadeIn)) : 1;
+    const pOut = fadeOut > 0 ? Math.max(0, Math.min(1, (leave - time) / fadeOut)) : 1;
     alpha *= pIn * pOut;
     if (anim === 'roll') moveY = (1 - pIn) * fontSize * 0.55 - (1 - pOut) * fontSize * 0.55;
     else if (anim === 'zoom') animScale = 0.84 + 0.16 * Math.min(pIn, pOut);
@@ -326,7 +341,7 @@ export function drawFrame(
       ctx.fillRect(0, 0, width, height);
     }
   } else {
-    ctx.fillStyle = '#000000';
+    ctx.fillStyle = style.bgColor || '#000000';
     ctx.fillRect(0, 0, width, height);
   }
 
@@ -345,10 +360,36 @@ export function drawFrame(
       y: own?.y ?? style.posY + row * style.fontSize * style.lineGap,
     };
   };
-  const activeIn: (Line | null)[] = [null, null];
-  for (const l of project.lines) {
-    if (t >= l.start && t < l.end) activeIn[rowOf(l)] = l;
-  }
+  const leadIn = Math.max(0, style.lineLeadIn || 0);
+  const hold = Math.max(0, style.holdTime || 0);
+  /**
+   * The line a row shows now. It appears `lineLeadIn` seconds early (so the
+   * singer reads it before the wipe), stays `holdTime` after its last word,
+   * and gives the row up when the next line on that row is ready.
+   */
+  const shown = (row: LyricRow): { line: Line; appear: number; leave: number } | null => {
+    const list = project.lines.filter((l) => rowOf(l) === row).sort((a, b) => a.start - b.start);
+    let best: { line: Line; appear: number; leave: number } | null = null;
+    for (let i = 0; i < list.length; i++) {
+      const line = list[i];
+      const nextStart = list[i + 1]?.start ?? Number.POSITIVE_INFINITY;
+      const appear = line.start - leadIn;
+      // Two lines never share a row: the next one cuts this one short.
+      const leave = Math.max(line.start + 0.1, Math.min(line.end + hold, nextStart));
+      if (t < appear || t > leave) continue;
+      const candidate = { line, appear, leave };
+      if (!best) {
+        best = candidate;
+        continue;
+      }
+      // The line being sung wins over one that only waits; otherwise the later
+      // line is the one that matters.
+      const activeNow = t >= line.start;
+      const bestActive = t >= best.line.start;
+      if (activeNow !== bestActive ? activeNow : line.start > best.line.start) best = candidate;
+    }
+    return best;
+  };
   // Soonest line on a row that starts at/after `from` (array order is not time order).
   const nextIn = (row: number, from: number): Line | undefined => {
     let best: Line | undefined;
@@ -369,38 +410,36 @@ export function drawFrame(
       x: place.x,
     });
   };
-  // A row can hold only one line: an active line wins over a preview, and a
-  // preview is never painted twice on the same baseline.
-  const filled: boolean[] = [false, false];
+  // A row can hold only one line: the line whose turn it is wins over a
+  // preview, and a preview is never painted twice on the same baseline.
   for (const row of [0, 1] as const) {
-    const active = activeIn[row];
-    if (active) {
+    const entry = shown(row);
+    if (entry) {
       const place = rowLayout(row);
-      drawLine(ctx, active, t, resolveRowStyle(style, row), {
+      drawLine(ctx, entry.line, t, resolveRowStyle(style, row), {
         alpha: 1,
         scale: 1,
         y: place.y,
         karaoke: true,
         align: place.align,
         x: place.x,
+        appear: entry.appear,
+        leave: entry.leave,
       });
-      filled[row] = true;
       continue;
     }
     if (!style.showNext) continue;
     const upcoming = nextIn(row, t);
-    if (upcoming) {
-      dim(upcoming, row);
-      filled[row] = true;
-    }
+    if (upcoming) dim(upcoming, row);
   }
-  // First row singing while the second is free: preview what comes next there,
-  // the way a two-row subtitle layout does.
-  const first = activeIn[0];
-  if (style.showNext && first && !activeIn[1] && !filled[1]) {
-    const upcoming = nextIn(0, first.end);
-    if (upcoming) dim(upcoming, 1);
+
+  // MIDI overlays sit above the background and below nothing else, so the same
+  // drawing runs in the preview, the PNG export and the video render.
+  if (project.midi) {
+    if (style.showMidiVisualizer) drawMidiVisualizer(ctx, project, t);
+    if (style.showNoteHighway) drawNoteHighway(ctx, project, t);
   }
 
   ctx.restore();
 }
+

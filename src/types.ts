@@ -95,6 +95,18 @@ export interface Style {
   gradientAngle: number;
   /** Entry / exit animation of a line. */
   transition: LineTransition;
+  /** Colour of the canvas when there is no background media. */
+  bgColor: string;
+  /** Seconds a line appears before its first word is sung. */
+  lineLeadIn: number;
+  /** Seconds a finished line stays on screen, capped by the next line. */
+  holdTime: number;
+  /** Turn the fade in / fade out of lyrics on or off. */
+  fadeEnabled: boolean;
+  /** Draw the MIDI channel mixer card over the picture. */
+  showMidiVisualizer: boolean;
+  /** Draw the scrolling note guide for the vocal channel. */
+  showNoteHighway: boolean;
 }
 
 /* --------------------------------------------------------------- Sayatoo .kas */
@@ -140,6 +152,12 @@ export interface ProjectMidi {
   channel: number;
   channels: MidiChannel[];
   notes: MidiNote[];
+  /** First tempo, for the visualizer footer. */
+  bpm?: number;
+  /** Beats per bar from the time signature meta event. */
+  beatsPerBar?: number;
+  /** Channels silenced in the MIDI visualizer and the note guide. */
+  muted?: number[];
 }
 
 export interface Project {
@@ -201,6 +219,12 @@ export const DEFAULT_STYLE: Style = {
   highlightColor2: '#8fd0ff',
   gradientAngle: 0,
   transition: 'fade',
+  bgColor: '#000000',
+  lineLeadIn: 5,
+  holdTime: 1.5,
+  fadeEnabled: true,
+  showMidiVisualizer: false,
+  showNoteHighway: true,
 };
 
 export function createProject(): Project {

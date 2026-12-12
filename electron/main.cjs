@@ -51,13 +51,105 @@ function soundfontPath() {
   return candidates.find((file) => fs.existsSync(file)) || null;
 }
 
-ipcMain.handle('soundfont:load', () => {
-  const file = soundfontPath();
-  if (!file) return { ok: false, error: 'The Windows MIDI soundfont (gm.dls) was not found on this machine.' };
+/** The soundfont the user picked in an earlier session, if it still exists. */
+const soundfontSettingsFile = () => path.join(app.getPath('userData'), 'soundfont.json');
+
+function readSoundfontSettings() {
   try {
-    return { ok: true, name: path.basename(file), data: fs.readFileSync(file) };
+    return JSON.parse(fs.readFileSync(soundfontSettingsFile(), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSoundfontSettings(patch) {
+  try {
+    const next = { ...readSoundfontSettings(), ...patch };
+    fs.mkdirSync(path.dirname(soundfontSettingsFile()), { recursive: true });
+    fs.writeFileSync(soundfontSettingsFile(), JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    /* a lost setting only costs one file dialog */
+  }
+}
+
+/** A saved custom bank when it is readable, else the Windows General MIDI bank. */
+function activeSoundfont() {
+  const saved = readSoundfontSettings().file;
+  if (saved && fs.existsSync(saved)) return { file: saved, custom: true };
+  const system = soundfontPath();
+  return system ? { file: system, custom: false } : null;
+}
+
+ipcMain.handle('soundfont:load', () => {
+  const active = activeSoundfont();
+  if (!active) return { ok: false, error: 'No MIDI soundfont was found on this machine.' };
+  try {
+    return {
+      ok: true,
+      name: path.basename(active.file),
+      path: active.file,
+      custom: active.custom,
+      data: fs.readFileSync(active.file),
+    };
   } catch (e) {
-    return { ok: false, error: `Cannot read ${file}: ${e.message}` };
+    return { ok: false, error: `Cannot read ${active.file}: ${e.message}` };
+  }
+});
+
+ipcMain.handle('soundfont:info', () => {
+  const active = activeSoundfont();
+  return active
+    ? { ok: true, name: path.basename(active.file), path: active.file, custom: active.custom }
+    : { ok: false, name: '' };
+});
+
+ipcMain.handle('soundfont:choose', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Select a MIDI soundfont',
+    properties: ['openFile'],
+    filters: [{ name: 'Soundfont', extensions: ['sf2', 'dls'] }],
+  });
+  if (canceled || !filePaths[0]) return { ok: false, canceled: true };
+  const file = filePaths[0];
+  try {
+    const stat = fs.statSync(file);
+    if (stat.size > 512 * 1024 * 1024) {
+      return { ok: false, error: 'That soundfont is larger than 512 MB.' };
+    }
+    const data = fs.readFileSync(file);
+    const head = data.toString('latin1', 0, 12);
+    if (!(head.startsWith('RIFF') && (head.includes('sfbk') || head.includes('DLS ')))) {
+      return { ok: false, error: 'That file is not a SoundFont 2 or DLS bank.' };
+    }
+    writeSoundfontSettings({ file });
+    return { ok: true, name: path.basename(file), path: file, custom: true, data };
+  } catch (e) {
+    return { ok: false, error: `Cannot read that soundfont: ${e.message}` };
+  }
+});
+
+ipcMain.handle('soundfont:reset', () => {
+  writeSoundfontSettings({ file: '' });
+  const system = soundfontPath();
+  if (!system) return { ok: false, error: 'The Windows MIDI soundfont (gm.dls) was not found on this machine.' };
+  try {
+    return { ok: true, name: path.basename(system), path: system, custom: false, data: fs.readFileSync(system) };
+  } catch (e) {
+    return { ok: false, error: `Cannot read ${system}: ${e.message}` };
+  }
+});
+
+/* ---------------------------------------------------------------- fonts */
+
+let installedFonts = null;
+
+ipcMain.handle('fonts:list', () => {
+  try {
+    if (!installedFonts) installedFonts = require('./fonts.cjs').listInstalledFonts();
+    return { ok: true, fonts: installedFonts };
+  } catch (e) {
+    return { ok: false, fonts: [], error: e.message };
   }
 });
 

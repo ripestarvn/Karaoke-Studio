@@ -1,4 +1,5 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
+import { fontBridgeAvailable, loadInstalledFonts } from '../lib/fonts';
 import type { Align, FillMode, LineTransition, Project, RowLayout, Style } from '../types';
 
 interface Props {
@@ -79,6 +80,23 @@ function FillModeRow({ value, onChange }: { value: FillMode; onChange: (m: FillM
 
 export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
   const [tab, setTab] = useState<'basic' | 'text' | 'effects'>('basic');
+  /** Systems fonts of this computer, merged with the built-in suggestions. */
+  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!fontBridgeAvailable()) return;
+    let alive = true;
+    void loadInstalledFonts().then((fonts) => {
+      if (alive) setSystemFonts(fonts);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const fontChoices = systemFonts.length
+    ? [...FONTS, ...systemFonts.filter((f) => !FONTS.includes(f))]
+    : FONTS;
   const s = project.style;
   const gradient = s.baseFill !== 'solid' || s.highlightFill !== 'solid';
 
@@ -156,6 +174,14 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
               </Row>
               <Row label="Height">
                 <Num value={s.height} min={240} max={4320} onChange={(v) => onStyle({ height: v })} />
+              </Row>
+              <Row label="Background colour">
+                <input
+                  type="color"
+                  value={s.bgColor}
+                  onChange={(e) => onStyle({ bgColor: e.target.value })}
+                />
+                <span className="unit">{s.bgColor}</span>
               </Row>
               <Row label="Background dim">
                 <input
@@ -299,11 +325,16 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
                   onChange={(e) => onStyle({ fontFamily: e.target.value })}
                 />
                 <datalist id="font-list">
-                  {FONTS.map((f) => (
+                  {fontChoices.map((f) => (
                     <option key={f} value={f} />
                   ))}
                 </datalist>
               </Row>
+              <div className="muted">
+                {systemFonts.length
+                  ? `${systemFonts.length} fonts installed on this computer are available in the list.`
+                  : 'Type any font name, or pick one installed on this computer.'}
+              </div>
               <Row label="Size">
                 <Num value={s.fontSize} min={8} max={400} onChange={(v) => onStyle({ fontSize: v })} />
                 <span className="unit">px</span>
@@ -477,6 +508,74 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
                 <span className="unit">ms</span>
               </Row>
             </details>
+
+            <details className="group" open>
+              <summary>Lyric timing</summary>
+              <Row label="Show before">
+                <Num
+                  value={s.lineLeadIn}
+                  min={0}
+                  max={15}
+                  step={0.5}
+                  onChange={(v) => onStyle({ lineLeadIn: v })}
+                />
+                <span className="unit">s</span>
+              </Row>
+              <Row label="Keep after">
+                <Num
+                  value={s.holdTime}
+                  min={0}
+                  max={8}
+                  step={0.1}
+                  onChange={(v) => onStyle({ holdTime: v })}
+                />
+                <span className="unit">s</span>
+              </Row>
+              <Row label="Fade">
+                <label className="chk">
+                  <input
+                    type="checkbox"
+                    checked={s.fadeEnabled !== false}
+                    onChange={(e) => onStyle({ fadeEnabled: e.target.checked })}
+                  />
+                  fade in / fade out
+                </label>
+              </Row>
+              <div className="empty-hint" style={{ padding: '2px 2px 6px' }}>
+                A line appears this many seconds early. After its last word it stays for the hold time,
+                or less when the next line on that row comes sooner.
+              </div>
+            </details>
+
+            {project.midi && (
+              <details className="group" open>
+                <summary>MIDI overlays</summary>
+                <Row label="Channel card">
+                  <label className="chk">
+                    <input
+                      type="checkbox"
+                      checked={s.showMidiVisualizer}
+                      onChange={(e) => onStyle({ showMidiVisualizer: e.target.checked })}
+                    />
+                    MIDI visualizer
+                  </label>
+                </Row>
+                <Row label="Pitch guide">
+                  <label className="chk">
+                    <input
+                      type="checkbox"
+                      checked={s.showNoteHighway}
+                      onChange={(e) => onStyle({ showNoteHighway: e.target.checked })}
+                    />
+                    note highway
+                  </label>
+                </Row>
+                <div className="empty-hint" style={{ padding: '2px 2px 6px' }}>
+                  Both are drawn in the preview and in the rendered video. Click a channel row in the
+                  preview to mute it.
+                </div>
+              </details>
+            )}
 
             <details className="group" open>
               <summary>Line transition</summary>

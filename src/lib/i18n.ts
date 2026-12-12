@@ -55,11 +55,63 @@ export function useLang(): Lang {
 
 /** Visible English phrase → Vietnamese. */
 const VI: Record<string, string> = {
+  // Soundfont and fonts
+  Soundfont: 'Bộ âm thanh',
+  'Choose .sf2 / .dls…': 'Chọn tệp .sf2 / .dls…',
+  'Use Windows gm.dls': 'Dùng gm.dls của Windows',
+  'Render an audio track from the soundfont and load it as the audio file':
+    'Kết xuất âm thanh từ bộ âm thanh và nạp làm tệp âm thanh',
+  'Soundfont render is only available in the desktop app':
+    'Chỉ bản máy tính mới kết xuất được bằng bộ âm thanh',
+
   // Phone panel tabs
+  'Tap to the beat': 'BẤM THEO NHỊP',
+  'turn on': 'bật',
   Lyrics: 'Lời',
   Preview: 'Xem trước',
   Style: 'Kiểu',
   'Editor panels': 'Các bảng biên tập',
+
+  // Settings dialog
+  Settings: 'Cài đặt',
+  'Settings…': 'Cài đặt…',
+  General: 'Chung',
+  Look: 'Hiển thị',
+  MIDI: 'MIDI',
+  'Show before the line': 'Hiện trước dòng',
+  'Keep after the line': 'Giữ sau dòng',
+  'Default font': 'Phông mặc định',
+  'Background colour': 'Màu nền',
+  'show the channel card': 'hiện bảng kênh',
+  'show the pitch guide of the vocal channel': 'hiện dải cao độ của kênh hát',
+  'Both overlays are drawn into the video when you render, and can be switched off at any time.':
+
+    'Cả hai lớp này được vẽ vào video khi kết xuất, và có thể tắt bất cứ lúc nào.',
+  'A line appears this many seconds early so the singer can read it. After the last word it stays for the hold time, or shorter when the next line on that row starts sooner.':
+
+    'Dòng lời hiện sớm bấy nhiêu giây để người hát đọc trước. Sau từ cuối, dòng giữ thêm thời gian này, hoặc ngắn hơn nếu dòng kế tiếp trên hàng đó tới sớm.',
+  'Used when the project has no background picture or video.':
+
+    'Dùng khi dự án không có ảnh hoặc video nền.',
+  'In the preview, click a channel row on the card to mute or unmute that channel.':
+
+    'Trong khung xem trước, nhấn vào một hàng kênh để tắt hoặc bật tiếng kênh đó.',
+  'Lyric timing': 'Thời gian lời',
+  'Show before': 'Hiện trước',
+  'Keep after': 'Giữ sau',
+  'MIDI overlays': 'Lớp phủ MIDI',
+  'Channel card': 'Bảng kênh',
+  'Pitch guide': 'Dải cao độ',
+  'note highway': 'dải nốt hướng dẫn',
+  'A line appears this many seconds early. After its last word it stays for the hold time, or less when the next line on that row comes sooner.':
+
+    'Dòng lời hiện sớm bấy nhiêu giây. Sau từ cuối, dòng giữ thêm thời gian này, hoặc ngắn hơn nếu dòng kế tiếp trên hàng đó tới sớm.',
+  'Both are drawn in the preview and in the rendered video. Click a channel row in the preview to mute it.':
+
+    'Cả hai được vẽ trong khung xem trước và trong video kết xuất. Nhấn một hàng kênh ở khung xem trước để tắt tiếng kênh đó.',
+  'A chosen soundfont is kept for this computer and used for every MIDI render.':
+
+    'Bộ âm thanh đã chọn được giữ trên máy này và dùng cho mọi lần kết xuất MIDI.',
 
   // Menu titles
   File: 'Tệp',

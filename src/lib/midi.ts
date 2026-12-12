@@ -43,9 +43,31 @@ export function repairMojibake(s: string): string {
   }
 }
 
+/** Combining marks used by Windows-1258 for the Vietnamese tone marks. */
+const COMBINING = new RegExp('[' + [0x300, 0x301, 0x302, 0x303, 0x306, 0x309, 0x31b, 0x323].map((code) => String.fromCharCode(code)).join('') + ']');
+
+/**
+ * Vietnamese karaoke MIDI files from the 2000s store lyrics in Windows-1258:
+ * the base letter (`ô`, `ă`, `đ`) plus one combining mark for the tone, e.g.
+ * `Nuô` + U+0301 + `t` for "Nuốt". Read them and put the accents back on the
+ * letter (NFC) so the text is real Unicode Vietnamese.
+ */
+function decodeVietnamese1258(bytes: Uint8Array): string | null {
+  try {
+    const raw = new TextDecoder('windows-1258').decode(bytes);
+    if (!COMBINING.test(raw)) return null;
+    const composed = raw.normalize('NFC');
+    // Leftover marks mean these bytes were never Vietnamese-1258.
+    return COMBINING.test(composed) ? null : composed;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Decode a lyric file / MIDI meta string whose encoding is unknown: BOMs first,
- * then strict UTF-8, then Windows-1252 with a mojibake repair pass.
+ * then strict UTF-8, then the legacy Vietnamese code page (Windows-1258), then
+ * Windows-1252 with a mojibake repair pass.
  */
 export function decodeTextBytes(bytes: Uint8Array): string {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
@@ -62,6 +84,8 @@ export function decodeTextBytes(bytes: Uint8Array): string {
     // the repair pass runs here too.
     return repairMojibake(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
+    const vietnamese = decodeVietnamese1258(bytes);
+    if (vietnamese) return vietnamese;
     return repairMojibake(new TextDecoder('windows-1252').decode(bytes));
   }
 }
@@ -84,11 +108,41 @@ interface RawLyric {
   kind: number;
 }
 
+/** How one MIDI track stores its text. */
+type TrackEncoding = 'utf-8' | 'windows-1258' | 'windows-1252';
+
+/** Decide the text encoding for a whole track, not one short event. */
+function detectTrackEncoding(bytes: Uint8Array): TrackEncoding {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return 'utf-8';
+  } catch {
+    return decodeVietnamese1258(bytes) ? 'windows-1258' : 'windows-1252';
+  }
+}
+
+/** Decode one text event with the encoding chosen for its track. */
+function decodeEventText(bytes: Uint8Array, encoding: TrackEncoding): string {
+  if (encoding === 'utf-8') {
+    return repairMojibake(new TextDecoder('utf-8').decode(bytes));
+  }
+  if (encoding === 'windows-1258') {
+    return new TextDecoder('windows-1258').decode(bytes);
+  }
+  return repairMojibake(new TextDecoder('windows-1252').decode(bytes));
+}
+
 export interface ParsedMidi {
   ticksPerQuarter: number;
   duration: number;
   notes: MidiNote[];
   channels: MidiChannel[];
+  /** First tempo of the song (beats per minute). */
+  bpm: number;
+  /** Beats per bar from the time signature meta event (4 when absent). */
+  beatsPerBar: number;
+  /** Note value that counts as one beat (4 = quarter note). */
+  beatUnit: number;
   /** Lyric/text meta events in playback order. */
   lyrics: { time: number; text: string; track: number }[];
   /** Channel the melody most likely lives on. */
@@ -153,6 +207,8 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
   const ticksPerSecond = smpte ? Math.max(1, fps * ticksPerFrame) : 0;
 
   const tempos: { tick: number; usPerQuarter: number }[] = [];
+  let beatsPerBar = 4;
+  let beatUnit = 4;
   const rawNotes: RawNote[] = [];
   const rawLyrics: RawLyric[] = [];
   const trackNames: string[] = [];
@@ -160,8 +216,14 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
   const programs = new Array<number>(16).fill(0);
   const programTracks: Set<number>[] = Array.from({ length: 16 }, () => new Set<number>());
   const lyricTracks = new Set<number>();
+  /** Text events are decoded after the whole track is read, because one event
+   * can hold a single byte (a lone Vietnamese letter) and only the stream as a
+   * whole shows the encoding. */
+  const pendingText: { tick: number; payload: Uint8Array; track: number; kind: number }[] = [];
+  const trackBytes = new Map<number, Uint8Array[]>();
 
   let trackIndex = 0;
+  /** A broken track still yields the lyrics and notes read before the damage. */
   while (r.more()) {
     if (r.pos + 8 > data.length) break;
     const id = ascii(r.bytes(4));
@@ -179,6 +241,7 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
     let status = 0;
     const open = new Map<string, { tick: number; velocity: number }>();
 
+    try {
     while (r.pos < end) {
       tick += r.vlq();
       if (r.pos >= end) break;
@@ -196,12 +259,15 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
         const payload = r.bytes(Math.min(mlen, end - r.pos));
         if (type === 0x51 && payload.length >= 3) {
           tempos.push({ tick, usPerQuarter: (payload[0] << 16) | (payload[1] << 8) | payload[2] });
-        } else if ((type === 0x01 || type === 0x05) && payload.length) {
-          const text = decodeTextBytes(payload).replace(/\u0000+$/, '');
-          if (text.trim()) rawLyrics.push({ tick, text, track: t, kind: type });
+        } else if (type === 0x58 && payload.length >= 2) {
+          beatsPerBar = payload[0] || 4;
+          beatUnit = Math.pow(2, payload[1]) || 4;
+        } else if ((type === 0x01 || type === 0x05 || type === 0x03) && payload.length) {
+          pendingText.push({ tick, payload, track: t, kind: type });
+          const parts = trackBytes.get(t);
+          if (parts) parts.push(payload);
+          else trackBytes.set(t, [payload]);
           if (type === 0x05) lyricTracks.add(t);
-        } else if (type === 0x03 && payload.length) {
-          trackNames[t] = decodeTextBytes(payload).replace(/\u0000+$/, '').trim();
         }
       } else if (byte === 0xf0 || byte === 0xf7) {
         const slen = r.vlq();
@@ -243,6 +309,9 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
         }
       }
     }
+    } catch {
+      // A damaged track ends early; keep the lyrics and notes read so far.
+    }
     // A note still held when the track ends stops at the last tick.
     for (const [key, note] of open) {
       const [channel, pitch] = key.split(':').map(Number);
@@ -256,6 +325,32 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
       });
     }
     r.pos = end;
+  }
+
+  /* text ------------------------------------------------------------ */
+
+  // One encoding per track: the old Vietnamese banks store one byte per
+  // character, so a lone 0xFD is "ư" in Windows-1258 but "ý" in Windows-1252.
+  const encodings = new Map<number, TrackEncoding>();
+  for (const [track, parts] of trackBytes) {
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const all = new Uint8Array(total);
+    let at = 0;
+    for (const part of parts) {
+      all.set(part, at);
+      at += part.length;
+    }
+    encodings.set(track, detectTrackEncoding(all));
+  }
+  for (const event of pendingText) {
+    const text = decodeEventText(event.payload, encodings.get(event.track) ?? 'windows-1252')
+      .split(String.fromCharCode(0))
+      .join('');
+    if (event.kind === 0x03) {
+      trackNames[event.track] = text.trim();
+    } else if (text.length) {
+      rawLyrics.push({ tick: event.tick, text, track: event.track, kind: event.kind });
+    }
   }
 
   /* tempo map -------------------------------------------------------- */
@@ -325,7 +420,9 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
     .sort((a, b) => a.tick - b.tick || a.track - b.track)
     .map((l) => ({ time: tickToSec(l.tick), text: l.text, track: l.track }));
 
-  return { ticksPerQuarter, duration, notes, channels, lyrics, defaultChannel };
+  const bpm = Math.round(60000000 / (tempos[0]?.usPerQuarter || 500000));
+
+  return { ticksPerQuarter, duration, notes, channels, bpm, beatsPerBar, beatUnit, lyrics, defaultChannel };
 }
 
 /* --------------------------------------------------------------- lyrics */
@@ -333,26 +430,56 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
 interface Syllable {
   text: string;
   start: number;
-  /** True when this syllable continues the previous one without a space. */
-  glue: boolean;
 }
 
+/**
+ * Build timed words from KAR lyric events.
+ *
+ * Files differ in how they pack the text: some send one whole word or syllable
+ * per event, while the old Vietnamese collections send one character per event.
+ * Joining every event first and then splitting on spaces / "\/" / line breaks
+ * ("\\" or a real newline) handles both.
+ */
 function splitLyricTokens(events: { time: number; text: string }[]): (Syllable | 'break')[] {
   const tokens: (Syllable | 'break')[] = [];
+  let word = '';
+  let wordStart = 0;
+
+  const flush = () => {
+    if (!word) return;
+    // Compose a base letter and a tone mark that arrived in separate events.
+    tokens.push({ text: word.normalize('NFC'), start: wordStart });
+    word = '';
+  };
+
   for (const ev of events) {
-    const clean = ev.text.replace(/\u0000/g, '');
-    if (!clean) continue;
-    // KAR: "\" (and real newlines) end a line, "/" separates syllables.
-    const parts = clean.replace(/\\/g, '\n').replace(/\r\n?/g, '\n').split('\n');
-    parts.forEach((part, partIndex) => {
-      if (partIndex > 0) tokens.push('break');
-      part.split('/').forEach((chunk, chunkIndex) => {
-        const text = chunk.replace(/\s+/g, ' ').trim();
-        if (!text) return;
-        tokens.push({ text, start: ev.time, glue: chunkIndex > 0 });
-      });
-    });
+    const clean = ev.text.split(String.fromCharCode(0)).join('');
+    // KAR files put an @KMIDI header and @T/@I/@V fields in text events too;
+    // they are metadata, not lyrics.
+    if (!clean || clean.trimStart().startsWith('@')) continue;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (ch === '\r') continue;
+      if (ch === '\n' || ch === '\\') {
+        flush();
+        tokens.push('break');
+        continue;
+      }
+      // Old Vietnamese banks use "/" where the KAR spec uses "\\": a line end.
+      if (ch === '/') {
+        flush();
+        tokens.push('break');
+        continue;
+      }
+      if (ch === ' ' || ch === String.fromCharCode(9)) {
+        flush();
+        continue;
+      }
+      if (!word) wordStart = ev.time;
+      word += ch;
+    }
   }
+  flush();
   return tokens;
 }
 
@@ -366,7 +493,7 @@ export function midiLyricsToLines(
 ): Line[] {
   const tokens = splitLyricTokens(events);
 
-  // Group syllables into lines: explicit breaks first, then a width limit.
+  // Group words into lines: explicit breaks first, then a width limit.
   const groups: Syllable[][] = [];
   let current: Syllable[] = [];
   const flush = () => {
@@ -379,9 +506,8 @@ export function midiLyricsToLines(
       continue;
     }
     // Wrap before the word that would overflow, so lines stay under maxChars.
-    const width = current.reduce((n, s) => n + s.text.length + (s.glue ? 0 : 1), 0);
-    const extra = token.text.length + (token.glue ? 0 : 1);
-    if (current.length > 0 && width + extra > maxChars) flush();
+    const width = current.reduce((n, s) => n + s.text.length, Math.max(0, current.length - 1));
+    if (current.length > 0 && width + 1 + token.text.length > maxChars) flush();
     current.push(token);
   }
   flush();
@@ -390,7 +516,7 @@ export function midiLyricsToLines(
   for (let gi = 0; gi < groups.length; gi++) {
     const group = groups[gi];
     let text = '';
-    for (const syl of group) text += (text && !syl.glue ? ' ' : '') + syl.text;
+    for (const syl of group) text += (text ? ' ' : '') + syl.text;
     if (!text.trim()) continue;
 
     const start = group[0].start;

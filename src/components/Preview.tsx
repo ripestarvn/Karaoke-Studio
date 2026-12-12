@@ -45,7 +45,7 @@ export function Preview({ project, background, engine, hasLines, onCanvasClick }
         canvas.width = p.style.width;
         canvas.height = p.style.height;
       }
-      if (ctx) drawFrame(ctx, p, bgRef.current, engine.currentTime, { checker: true });
+      if (ctx) drawFrame(ctx, p, bgRef.current, engine.currentTime, { checker: true, interactive: true });
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);

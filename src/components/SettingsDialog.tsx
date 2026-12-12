@@ -244,10 +244,12 @@ export function SettingsDialog({
               </label>
             </Setting>
             <div className="muted">
-              Both overlays are drawn into the video when you render, and can be switched off at any time.
+              The pitch guide goes into the video; the channel card stays a preview control unless the
+              project asks for it. Position, size, colour and opacity of both are in the Effects tab.
             </div>
             <div className="muted">
-              In the preview, click a channel row on the card to mute or unmute that channel.
+              In the preview, click a channel row on the card to mute or unmute that channel. Rows show
+              the instrument name from the MIDI program, not the track name.
             </div>
           </details>
         </div>

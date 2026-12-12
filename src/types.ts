@@ -107,6 +107,27 @@ export interface Style {
   showMidiVisualizer: boolean;
   /** Draw the scrolling note guide for the vocal channel. */
   showNoteHighway: boolean;
+  /** Also draw the channel card in the rendered picture (off = guide only). */
+  midiVisInOutput?: boolean;
+  /** Top left corner of the channel card, in project pixels. */
+  midiVisX?: number;
+  midiVisY?: number;
+  /** Size of the channel card, 1 = the reference size. */
+  midiVisScale?: number;
+  /** Colour of the card title bar and the lit keys. */
+  midiVisAccent?: string;
+  /** 0..1 opacity of the channel card. */
+  midiVisOpacity?: number;
+  /** The pitch guide band, in project pixels. */
+  guideX?: number;
+  guideY?: number;
+  guideW?: number;
+  guideH?: number;
+  /** Note colours of the pitch guide. */
+  guideColor?: string;
+  guideActiveColor?: string;
+  /** 0..1 opacity of the pitch guide. */
+  guideOpacity?: number;
 }
 
 /* --------------------------------------------------------------- Sayatoo .kas */
@@ -140,9 +161,12 @@ export interface MidiNote {
 
 export interface MidiChannel {
   channel: number;
+  /** Track name in the .mid file; often the song title, not the sound. */
   name: string;
   notes: number;
   program: number;
+  /** General MIDI name of the program, e.g. "Fretless Bass". */
+  instrument?: string;
 }
 
 /** Melody data kept from an imported .mid / .kar, drawn under the waveform. */
@@ -225,6 +249,19 @@ export const DEFAULT_STYLE: Style = {
   fadeEnabled: true,
   showMidiVisualizer: false,
   showNoteHighway: true,
+  midiVisInOutput: false,
+  midiVisX: 24,
+  midiVisY: 24,
+  midiVisScale: 1,
+  midiVisAccent: '#8b0d13',
+  midiVisOpacity: 1,
+  guideX: 77,
+  guideY: 43,
+  guideW: 1766,
+  guideH: 173,
+  guideColor: '#ff3caa',
+  guideActiveColor: '#ffd23c',
+  guideOpacity: 1,
 };
 
 export function createProject(): Project {

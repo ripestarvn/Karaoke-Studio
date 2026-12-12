@@ -549,18 +549,69 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
 
             {project.midi && (
               <details className="group" open>
-                <summary>MIDI overlays</summary>
-                <Row label="Channel card">
+                <summary>MIDI visualizer</summary>
+                <Row label="Show">
                   <label className="chk">
                     <input
                       type="checkbox"
                       checked={s.showMidiVisualizer}
                       onChange={(e) => onStyle({ showMidiVisualizer: e.target.checked })}
                     />
-                    MIDI visualizer
+                    channel card
                   </label>
                 </Row>
-                <Row label="Pitch guide">
+                <Row label="In the video">
+                  <label className="chk">
+                    <input
+                      type="checkbox"
+                      checked={s.midiVisInOutput === true}
+                      onChange={(e) => onStyle({ midiVisInOutput: e.target.checked })}
+                    />
+                    draw the card in the render
+                  </label>
+                </Row>
+                <Row label="Position">
+                  <Num value={s.midiVisX ?? 24} min={0} max={4000} step={10} onChange={(v) => onStyle({ midiVisX: v })} />
+                  <Num value={s.midiVisY ?? 24} min={0} max={4000} step={10} onChange={(v) => onStyle({ midiVisY: v })} />
+                  <span className="unit">X / Y</span>
+                </Row>
+                <Row label="Size">
+                  <Num
+                    value={s.midiVisScale ?? 1}
+                    min={0.4}
+                    max={2.5}
+                    step={0.1}
+                    onChange={(v) => onStyle({ midiVisScale: Math.max(0.4, Math.min(2.5, v)) })}
+                  />
+                  <span className="unit">×</span>
+                </Row>
+                <Row label="Colour">
+                  <input
+                    type="color"
+                    value={s.midiVisAccent ?? '#8b0d13'}
+                    onChange={(e) => onStyle({ midiVisAccent: e.target.value })}
+                  />
+                </Row>
+                <Row label="Opacity">
+                  <Num
+                    value={s.midiVisOpacity ?? 1}
+                    min={0.2}
+                    max={1}
+                    step={0.05}
+                    onChange={(v) => onStyle({ midiVisOpacity: Math.max(0.2, Math.min(1, v)) })}
+                  />
+                </Row>
+                <div className="empty-hint" style={{ padding: '2px 2px 6px' }}>
+                  Click a channel row in the preview to mute it. The card is a preview control; switch
+                  on "draw the card in the render" to see it in the exported picture.
+                </div>
+              </details>
+            )}
+
+            {project.midi && (
+              <details className="group" open>
+                <summary>Pitch guide</summary>
+                <Row label="Show">
                   <label className="chk">
                     <input
                       type="checkbox"
@@ -570,9 +621,53 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
                     note highway
                   </label>
                 </Row>
+                <Row label="Position">
+                  <Num value={s.guideX ?? 77} min={0} max={7000} step={10} onChange={(v) => onStyle({ guideX: v })} />
+                  <Num value={s.guideY ?? 43} min={0} max={4000} step={10} onChange={(v) => onStyle({ guideY: v })} />
+                  <span className="unit">X / Y</span>
+                </Row>
+                <Row label="Size">
+                  <Num
+                    value={s.guideW ?? 1766}
+                    min={100}
+                    max={7680}
+                    step={20}
+                    onChange={(v) => onStyle({ guideW: v })}
+                  />
+                  <Num
+                    value={s.guideH ?? 173}
+                    min={40}
+                    max={2160}
+                    step={10}
+                    onChange={(v) => onStyle({ guideH: v })}
+                  />
+                  <span className="unit">W / H</span>
+                </Row>
+                <Row label="Notes">
+                  <input
+                    type="color"
+                    value={s.guideColor ?? '#ff3caa'}
+                    onChange={(e) => onStyle({ guideColor: e.target.value })}
+                  />
+                  <input
+                    type="color"
+                    value={s.guideActiveColor ?? '#ffd23c'}
+                    onChange={(e) => onStyle({ guideActiveColor: e.target.value })}
+                  />
+                  <span className="unit">idle / at the line</span>
+                </Row>
+                <Row label="Opacity">
+                  <Num
+                    value={s.guideOpacity ?? 1}
+                    min={0.15}
+                    max={1}
+                    step={0.05}
+                    onChange={(v) => onStyle({ guideOpacity: Math.max(0.15, Math.min(1, v)) })}
+                  />
+                </Row>
                 <div className="empty-hint" style={{ padding: '2px 2px 6px' }}>
-                  Both are drawn in the preview and in the rendered video. Click a channel row in the
-                  preview to mute it.
+                  The guide always goes into the rendered picture and follows the melody channel in the
+                  timeline. The band moves right of the card when they overlap.
                 </div>
               </details>
             )}

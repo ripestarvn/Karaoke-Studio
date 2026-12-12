@@ -569,7 +569,7 @@ export const Timeline = memo(function Timeline(props: Props) {
             >
               {project.midi.channels.map((c) => (
                 <option key={c.channel} value={c.channel}>
-                  {`Ch ${c.channel + 1} · ${c.name} (${c.notes})`}
+                  {`Ch ${c.channel + 1} · ${c.instrument || c.name} (${c.notes})`}
                 </option>
               ))}
               {project.midi.channels.every((c) => c.channel !== project.midi!.channel) && (

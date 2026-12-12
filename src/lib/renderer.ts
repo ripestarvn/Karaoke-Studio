@@ -310,6 +310,8 @@ export interface DrawOptions {
   checker?: boolean;
   /** Used by the exporter to render pure background instead of transparency. */
   solid?: boolean;
+  /** True in the preview: the channel card is an editing aid, not part of the video. */
+  interactive?: boolean;
 }
 
 export function drawFrame(
@@ -369,24 +371,20 @@ export function drawFrame(
    */
   const shown = (row: LyricRow): { line: Line; appear: number; leave: number } | null => {
     const list = project.lines.filter((l) => rowOf(l) === row).sort((a, b) => a.start - b.start);
+    // Windows never overlap: a line cannot appear before the one in front of
+    // it has finished, so the row never jumps to the next line and back.
     let best: { line: Line; appear: number; leave: number } | null = null;
     for (let i = 0; i < list.length; i++) {
       const line = list[i];
-      const nextStart = list[i + 1]?.start ?? Number.POSITIVE_INFINITY;
-      const appear = line.start - leadIn;
-      // Two lines never share a row: the next one cuts this one short.
-      const leave = Math.max(line.start + 0.1, Math.min(line.end + hold, nextStart));
+      const prevEnd = i > 0 ? list[i - 1].end : Number.NEGATIVE_INFINITY;
+      const next = list[i + 1];
+      // The next line waits for this one to end before its own early show.
+      const nextAppear = next ? Math.max(next.start - leadIn, line.end) : Number.POSITIVE_INFINITY;
+      const appear = Math.max(line.start - leadIn, prevEnd);
+      const leave = Math.max(line.start + 0.1, Math.min(line.end + hold, nextAppear));
       if (t < appear || t > leave) continue;
-      const candidate = { line, appear, leave };
-      if (!best) {
-        best = candidate;
-        continue;
-      }
-      // The line being sung wins over one that only waits; otherwise the later
-      // line is the one that matters.
-      const activeNow = t >= line.start;
-      const bestActive = t >= best.line.start;
-      if (activeNow !== bestActive ? activeNow : line.start > best.line.start) best = candidate;
+      // A later window starts where this one ends, so the later line wins there.
+      best = { line, appear, leave };
     }
     return best;
   };
@@ -436,7 +434,10 @@ export function drawFrame(
   // MIDI overlays sit above the background and below nothing else, so the same
   // drawing runs in the preview, the PNG export and the video render.
   if (project.midi) {
-    if (style.showMidiVisualizer) drawMidiVisualizer(ctx, project, t);
+    // The card is a preview control: in the exported picture it appears only
+    // when the project asks for it. The pitch guide always follows its switch.
+    const card = style.showMidiVisualizer && (opts.interactive === true || style.midiVisInOutput === true);
+    if (card) drawMidiVisualizer(ctx, project, t);
     if (style.showNoteHighway) drawNoteHighway(ctx, project, t);
   }
 

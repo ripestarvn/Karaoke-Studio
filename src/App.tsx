@@ -17,7 +17,7 @@ import {
   type Style,
 } from './types';
 import { distributeWords, parseLyricsFile, parsePlainText } from './lib/parsers';
-import { decodeTextBytes, midiLyricsToLines, parseMidi, type ParsedMidi } from './lib/midi';
+import { decodeTextBytes, instrumentName, midiLyricsToLines, parseMidi, type ParsedMidi } from './lib/midi';
 import { renderMidiAudioFile, soundfontBridgeAvailable } from './lib/midiAudio';
 import { chooseSoundfont, resetSoundfont, soundfontInfo } from './lib/dls';
 import { toASS, toKRC, toLRC, toSRT, toSRTStyled, toTTML } from './lib/exporters';
@@ -994,6 +994,10 @@ export default function App() {
                     name: String(c.name || ''),
                     notes: Number(c.notes) || 0,
                     program: Number(c.program) || 0,
+                    instrument:
+                      typeof c.instrument === 'string' && c.instrument
+                        ? c.instrument
+                        : instrumentName(Number(c.program) || 0, Number(c.channel) || 0),
                   }))
                 : [],
               notes: raw.midi.notes.map((n) => ({
@@ -1813,7 +1817,7 @@ export default function App() {
             <br />
             <kbd>Wheel</kbd> zoom timeline · drag lyric blocks to retime, drag their edges to trim.
           </div>
-          <div className="muted">Version 1.0.4 — offline, no upload: audio and video never leave this machine.</div>
+          <div className="muted">Version 1.0.5 — offline, no upload: audio and video never leave this machine.</div>
         </Dialog>
       )}
 

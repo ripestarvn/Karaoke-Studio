@@ -1,3 +1,4 @@
+import { channelInstrument } from './midi';
 import type { Project, Style } from '../types';
 
 /** Key range of the tiny keyboard on the channel card (C2 - C7). */
@@ -202,7 +203,7 @@ export function drawMidiVisualizer(
 
     // Instrument name first: the track name in most Vietnamese .mid files is
     // the song title, which says nothing about the sound.
-    const label = channel.instrument || channel.name || 'Instrument';
+    const label = channelInstrument(channel);
     ctx.fillStyle = isMuted ? '#8a8a8a' : '#ffffff';
     ctx.font = font(13, 600);
     const labelX = barX + 32 * s;

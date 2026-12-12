@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEve
 import type { AudioEngine } from '../lib/audioEngine';
 import { rowOf, type Line, type LyricRow, type Project } from '../types';
 import { clamp, formatTime } from '../lib/utils';
+import { channelInstrument } from '../lib/midi';
 
 interface Props {
   project: Project;
@@ -569,7 +570,7 @@ export const Timeline = memo(function Timeline(props: Props) {
             >
               {project.midi.channels.map((c) => (
                 <option key={c.channel} value={c.channel}>
-                  {`Ch ${c.channel + 1} · ${c.instrument || c.name} (${c.notes})`}
+                  {`Ch ${c.channel + 1} · ${channelInstrument(c)} (${c.notes})`}
                 </option>
               ))}
               {project.midi.channels.every((c) => c.channel !== project.midi!.channel) && (

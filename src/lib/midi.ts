@@ -519,6 +519,15 @@ export function instrumentName(program: number, channel?: number): string {
 }
 
 /**
+ * Name to show for a channel. Old saved projects carry no instrument name, so
+ * it is derived from the program number instead of falling back to the track
+ * name, which is usually the song title.
+ */
+export function channelInstrument(channel: { program: number; channel: number; instrument?: string }): string {
+  return channel.instrument || instrumentName(channel.program, channel.channel);
+}
+
+/**
  * Turn KAR lyric meta events into timed lyric lines, wrapping long lines at
  * word boundaries because many .kar files never send a line break.
  */

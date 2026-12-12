@@ -17,7 +17,14 @@ import {
   type Style,
 } from './types';
 import { distributeWords, parseLyricsFile, parsePlainText } from './lib/parsers';
-import { decodeTextBytes, instrumentName, midiLyricsToLines, parseMidi, type ParsedMidi } from './lib/midi';
+import {
+  channelInstrument,
+  decodeTextBytes,
+  instrumentName,
+  midiLyricsToLines,
+  parseMidi,
+  type ParsedMidi,
+} from './lib/midi';
 import { renderMidiAudioFile, soundfontBridgeAvailable } from './lib/midiAudio';
 import { chooseSoundfont, resetSoundfont, soundfontInfo } from './lib/dls';
 import { toASS, toKRC, toLRC, toSRT, toSRTStyled, toTTML } from './lib/exporters';
@@ -400,6 +407,16 @@ export default function App() {
           rows: cloneRows(found.project.style.rows),
         },
         lines: [...found.project.lines].sort((a, b) => a.start - b.start),
+        midi: found.project.midi
+          ? {
+              ...found.project.midi,
+              // Drafts saved before this version have no instrument name.
+              channels: found.project.midi.channels.map((c) => ({
+                ...c,
+                instrument: channelInstrument(c),
+              })),
+            }
+          : undefined,
       });
       setSelectedId(found.project.lines[0]?.id ?? null);
       engine.pause();
@@ -1705,7 +1722,7 @@ export default function App() {
                     checked={midiImport.channel === c.channel}
                     onChange={() => setMidiImport({ ...midiImport, channel: c.channel })}
                   />
-                  {`Ch ${c.channel + 1} · ${c.name} (${c.notes} notes)`}
+                  {`Ch ${c.channel + 1} · ${channelInstrument(c)} (${c.notes} notes)`}
                 </label>
               ))}
             </div>
@@ -1817,7 +1834,7 @@ export default function App() {
             <br />
             <kbd>Wheel</kbd> zoom timeline · drag lyric blocks to retime, drag their edges to trim.
           </div>
-          <div className="muted">Version 1.0.5 — offline, no upload: audio and video never leave this machine.</div>
+          <div className="muted">Version 1.0.6 — offline, no upload: audio and video never leave this machine.</div>
         </Dialog>
       )}
 

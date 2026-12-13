@@ -1,5 +1,5 @@
 import { channelInstrument } from './midi';
-import type { Project, Style } from '../types';
+import { midiViewOf, type Project, type Style } from '../types';
 
 /** Key range of the tiny keyboard on the channel card (C2 - C7). */
 const KEY_LO = 36;
@@ -255,6 +255,139 @@ export function midiVisualizerHit(project: Project, x: number, y: number): numbe
   return null;
 }
 
+/* ------------------------------------------------------------ piano roll */
+
+/** Frame of the piano roll, in project pixels. */
+export function pianoRollBox(project: Project): GuideRect {
+  const style = project.style;
+  const x = style.midiRollX ?? Math.round(style.width * 0.05);
+  const y = style.midiRollY ?? Math.round(style.height * 0.57);
+  const w = style.midiRollW ?? Math.round(style.width * 0.9);
+  const h = style.midiRollH ?? Math.round(style.height * 0.28);
+  return { x, y, w: Math.max(160, w), h: Math.max(80, h) };
+}
+
+/** One fixed colour per MIDI channel, so an instrument keeps its colour. */
+export function channelColour(channel: number): string {
+  const hue = (channel * 47 + 8) % 360;
+  return `hsl(${hue}, 78%, 60%)`;
+}
+
+/**
+ * Scrolling piano roll of every unmuted channel: time runs left to right, one
+ * row per semitone, and each instrument gets its own colour.
+ */
+export function drawPianoRoll(
+  ctx: CanvasRenderingContext2D,
+  project: Project,
+  time: number,
+): void {
+  const midi = project.midi;
+  if (!midi) return;
+  const style = project.style;
+  const muted = midi.muted ?? [];
+  const notes = midi.notes.filter((n) => !muted.includes(n.channel));
+  if (!notes.length) return;
+
+  const s = baseScale(style);
+  const box = pianoRollBox(project);
+  const opacity = Math.max(0.15, Math.min(1, style.midiRollOpacity ?? 1));
+  const seconds = Math.max(2, Math.min(30, style.midiRollSeconds ?? 8));
+  const headX = box.x + box.w * 0.18;
+  const pxPerSec = (box.x + box.w - headX) / seconds;
+
+  let lo = 127;
+  let hi = 0;
+  for (const n of notes) {
+    if (n.pitch < lo) lo = n.pitch;
+    if (n.pitch > hi) hi = n.pitch;
+  }
+  lo -= 2;
+  hi += 2;
+  if (hi - lo < 12) {
+    const middle = (hi + lo) / 2;
+    lo = Math.round(middle - 6);
+    hi = Math.round(middle + 6);
+  }
+  const span = Math.max(1, hi - lo);
+  const rowH = box.h / span;
+  const noteY = (pitch: number): number => box.y + (hi - pitch) * rowH;
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+
+  // Panel, with the same soft shadow as the channel card.
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = 18 * s;
+  ctx.shadowOffsetY = 6 * s;
+  roundRect(ctx, box.x, box.y, box.w, box.h, 10 * s);
+  ctx.fillStyle = '#0c0a10';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  roundRect(ctx, box.x, box.y, box.w, box.h, 10 * s);
+  ctx.clip();
+
+  // A darker band on every black key row, like a real piano roll.
+  for (let pitch = lo; pitch <= hi; pitch++) {
+    if (!BLACK.has(((pitch % 12) + 12) % 12)) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.fillRect(box.x, noteY(pitch), box.w, rowH);
+  }
+  // Beat lines, so the roll reads as music and not just bars.
+  const bpm = midi.bpm || 120;
+  const beat = 60 / Math.max(20, bpm);
+  const from = time - (headX - box.x) / pxPerSec;
+  const to = time + seconds;
+  const first = Math.ceil(from / beat) * beat;
+  for (let t = first; t <= to; t += beat) {
+    const x = headX + (t - time) * pxPerSec;
+    if (x < box.x || x > box.x + box.w) continue;
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    ctx.lineWidth = Math.max(1, 1 * s);
+    ctx.beginPath();
+    ctx.moveTo(x, box.y);
+    ctx.lineTo(x, box.y + box.h);
+    ctx.stroke();
+  }
+
+  const noteH = Math.max(2, rowH * 0.82);
+  for (const note of notes) {
+    const startX = headX + (note.start - time) * pxPerSec;
+    const endX = headX + (note.end - time) * pxPerSec;
+    if (endX < box.x || startX > box.x + box.w) continue;
+    const x0 = Math.max(box.x, startX);
+    const x1 = Math.min(box.x + box.w, endX);
+    if (x1 - x0 < 1.5) continue;
+    const y = noteY(note.pitch) + (rowH - noteH) / 2;
+    roundRect(ctx, x0, y, x1 - x0, noteH, noteH / 2);
+    ctx.fillStyle = channelColour(note.channel);
+    ctx.fill();
+    if (note.start <= time && note.end > time) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = Math.max(1, 1.4 * s);
+      ctx.stroke();
+    }
+  }
+
+  // Playhead, drawn last so the notes pass under it.
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = Math.max(1.5, 2 * s);
+  ctx.beginPath();
+  ctx.moveTo(headX, box.y);
+  ctx.lineTo(headX, box.y + box.h);
+  ctx.stroke();
+
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = Math.max(1, 1.2 * s);
+  roundRect(ctx, box.x, box.y, box.w, box.h, 10 * s);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /* --------------------------------------------------------- note highway */
 
 export interface GuideRect {
@@ -267,7 +400,9 @@ export interface GuideRect {
 /** The pitch guide band, in project pixels, with automatic card avoidance. */
 export function noteGuideRect(project: Project): GuideRect {
   const style = project.style;
-  const card = style.showMidiVisualizer ? midiVisualizerBox(project) : null;
+  const view = midiViewOf(style);
+  const card =
+    view === 'channels' ? midiVisualizerBox(project) : view === 'pianoRoll' ? pianoRollBox(project) : null;
   let x = style.guideX ?? Math.round(style.width * 0.04);
   const y = style.guideY ?? Math.round(style.height * 0.04);
   const w = style.guideW ?? Math.round(style.width * 0.92);

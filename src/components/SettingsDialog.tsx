@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { fontBridgeAvailable, loadInstalledFonts } from '../lib/fonts';
 import { setLang, useLang } from '../lib/i18n';
 import type { AppSettings } from '../lib/settings';
-import type { Project } from '../types';
+import { midiViewOf, type MidiView, type Project } from '../types';
 
 interface Props {
   project: Project;
@@ -224,14 +224,14 @@ export function SettingsDialog({
             )}
             <div className="muted">A chosen soundfont is kept for this computer and used for every MIDI render.</div>
             <Setting label="MIDI visualizer">
-              <label className="chk">
-                <input
-                  type="checkbox"
-                  checked={project.style.showMidiVisualizer}
-                  onChange={(e) => onSettings({ showMidiVisualizer: e.target.checked })}
-                />
-                show the channel card
-              </label>
+              <select
+                value={midiViewOf(project.style)}
+                onChange={(e) => onSettings({ midiView: e.target.value as MidiView })}
+              >
+                <option value="off">off</option>
+                <option value="channels">channel card</option>
+                <option value="pianoRoll">piano roll</option>
+              </select>
             </Setting>
             <Setting label="Note guide">
               <label className="chk">
@@ -244,8 +244,9 @@ export function SettingsDialog({
               </label>
             </Setting>
             <div className="muted">
-              The pitch guide goes into the video; the channel card stays a preview control unless the
-              project asks for it. Position, size, colour and opacity of both are in the Effects tab.
+              The pitch guide and the piano roll go into the video; the channel card stays a preview
+              control unless the project asks for it. Position, size, colour and opacity are in the
+              Effects tab.
             </div>
             <div className="muted">
               In the preview, click a channel row on the card to mute or unmute that channel. Rows show

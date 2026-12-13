@@ -10,6 +10,7 @@ import {
   cloneRows,
   createProject,
   DEFAULT_STYLE,
+  midiViewOf,
   rowOf,
   type BackgroundMedia,
   type Line,
@@ -537,7 +538,10 @@ export default function App() {
       if (patch.fadeEnabled !== undefined) style.fadeEnabled = patch.fadeEnabled;
       if (patch.fadeIn !== undefined) style.fadeIn = patch.fadeIn;
       if (patch.fadeOut !== undefined) style.fadeOut = patch.fadeOut;
-      if (patch.showMidiVisualizer !== undefined) style.showMidiVisualizer = patch.showMidiVisualizer;
+      if (patch.midiView !== undefined) {
+        style.midiView = patch.midiView;
+        style.showMidiVisualizer = patch.midiView === 'channels';
+      }
       if (patch.showNoteHighway !== undefined) style.showNoteHighway = patch.showNoteHighway;
       if (Object.keys(style).length) updateStyle(style);
     },
@@ -1559,7 +1563,7 @@ export default function App() {
             engine={engine}
             hasLines={project.lines.length > 0}
             onCanvasClick={(x, y) => {
-              if (!project.midi || !project.style.showMidiVisualizer) return;
+              if (!project.midi || midiViewOf(project.style) !== 'channels') return;
               const channel = midiVisualizerHit(project, x, y);
               if (channel != null) toggleMidiMute(channel);
             }}
@@ -1834,7 +1838,7 @@ export default function App() {
             <br />
             <kbd>Wheel</kbd> zoom timeline · drag lyric blocks to retime, drag their edges to trim.
           </div>
-          <div className="muted">Version 1.0.6 — offline, no upload: audio and video never leave this machine.</div>
+          <div className="muted">Version 1.0.7 — offline, no upload: audio and video never leave this machine.</div>
         </Dialog>
       )}
 

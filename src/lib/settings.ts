@@ -1,4 +1,4 @@
-import type { Style } from '../types';
+import type { MidiView, Style } from '../types';
 
 /**
  * Preferences that outlive one project: the defaults a new project starts
@@ -16,7 +16,8 @@ export interface AppSettings {
   fadeEnabled: boolean;
   fadeIn: number;
   fadeOut: number;
-  showMidiVisualizer: boolean;
+  /** Which MIDI picture a new project starts with. */
+  midiView: MidiView;
   showNoteHighway: boolean;
 }
 
@@ -30,7 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fadeEnabled: true,
   fadeIn: 500,
   fadeOut: 1000,
-  showMidiVisualizer: false,
+  midiView: 'off',
   showNoteHighway: true,
 };
 
@@ -44,7 +45,7 @@ export function loadSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const saved = JSON.parse(raw) as Partial<AppSettings>;
+    const saved = JSON.parse(raw) as Partial<AppSettings> & { showMidiVisualizer?: boolean };
     return {
       defaultFont:
         typeof saved.defaultFont === 'string' && saved.defaultFont.trim()
@@ -59,7 +60,12 @@ export function loadSettings(): AppSettings {
       fadeEnabled: saved.fadeEnabled !== false,
       fadeIn: Math.max(0, Math.min(4000, num(saved.fadeIn, DEFAULT_SETTINGS.fadeIn))),
       fadeOut: Math.max(0, Math.min(4000, num(saved.fadeOut, DEFAULT_SETTINGS.fadeOut))),
-      showMidiVisualizer: saved.showMidiVisualizer === true,
+      midiView:
+        saved.midiView === 'channels' || saved.midiView === 'pianoRoll' || saved.midiView === 'off'
+          ? saved.midiView
+          : saved.showMidiVisualizer === true
+            ? 'channels'
+            : DEFAULT_SETTINGS.midiView,
       showNoteHighway: saved.showNoteHighway !== false,
     };
   } catch {
@@ -85,7 +91,8 @@ export function settingsToStyle(settings: AppSettings): Partial<Style> {
     fadeEnabled: settings.fadeEnabled,
     fadeIn: settings.fadeIn,
     fadeOut: settings.fadeOut,
-    showMidiVisualizer: settings.showMidiVisualizer,
+    midiView: settings.midiView,
+    showMidiVisualizer: settings.midiView === 'channels',
     showNoteHighway: settings.showNoteHighway,
   };
 }

@@ -5,6 +5,9 @@ export type FillMode = 'solid' | 'linear' | 'radial';
 /** How a lyric line appears and disappears. */
 export type LineTransition = 'none' | 'fade' | 'roll' | 'zoom';
 
+/** The MIDI picture a project draws, if any. */
+export type MidiView = 'off' | 'channels' | 'pianoRoll';
+
 /** A timed word / syllable inside a lyric line. */
 export interface Word {
   text: string;
@@ -105,6 +108,20 @@ export interface Style {
   fadeEnabled: boolean;
   /** Draw the MIDI channel mixer card over the picture. */
   showMidiVisualizer: boolean;
+  /**
+   * Which MIDI picture to draw: the channel card, a piano roll, or nothing.
+   * Projects saved before this field use showMidiVisualizer instead.
+   */
+  midiView?: MidiView;
+  /** Piano roll frame, in project pixels. */
+  midiRollX?: number;
+  midiRollY?: number;
+  midiRollW?: number;
+  midiRollH?: number;
+  /** 0..1 opacity of the piano roll. */
+  midiRollOpacity?: number;
+  /** Seconds of music the piano roll shows ahead of the playhead. */
+  midiRollSeconds?: number;
   /** Draw the scrolling note guide for the vocal channel. */
   showNoteHighway: boolean;
   /** Also draw the channel card in the rendered picture (off = guide only). */
@@ -248,6 +265,13 @@ export const DEFAULT_STYLE: Style = {
   holdTime: 1.5,
   fadeEnabled: true,
   showMidiVisualizer: false,
+  midiView: 'off',
+  midiRollX: 96,
+  midiRollY: 620,
+  midiRollW: 1728,
+  midiRollH: 300,
+  midiRollOpacity: 1,
+  midiRollSeconds: 8,
   showNoteHighway: true,
   midiVisInOutput: false,
   midiVisX: 24,
@@ -263,6 +287,15 @@ export const DEFAULT_STYLE: Style = {
   guideActiveColor: '#ffd23c',
   guideOpacity: 1,
 };
+
+/**
+ * Which MIDI picture to draw. Projects saved before the piano roll existed
+ * only carry the showMidiVisualizer switch.
+ */
+export function midiViewOf(style: Style): MidiView {
+  if (style.midiView) return style.midiView;
+  return style.showMidiVisualizer ? 'channels' : 'off';
+}
 
 export function createProject(): Project {
   return {

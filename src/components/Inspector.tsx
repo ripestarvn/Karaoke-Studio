@@ -1,6 +1,15 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import { fontBridgeAvailable, loadInstalledFonts } from '../lib/fonts';
-import type { Align, FillMode, LineTransition, Project, RowLayout, Style } from '../types';
+import {
+  midiViewOf,
+  type Align,
+  type FillMode,
+  type LineTransition,
+  type MidiView,
+  type Project,
+  type RowLayout,
+  type Style,
+} from '../types';
 
 interface Props {
   project: Project;
@@ -550,16 +559,60 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
             {project.midi && (
               <details className="group" open>
                 <summary>MIDI visualizer</summary>
-                <Row label="Show">
-                  <label className="chk">
-                    <input
-                      type="checkbox"
-                      checked={s.showMidiVisualizer}
-                      onChange={(e) => onStyle({ showMidiVisualizer: e.target.checked })}
-                    />
-                    channel card
-                  </label>
+                <Row label="View">
+                  <select
+                    value={midiViewOf(s)}
+                    onChange={(e) => {
+                      const view = e.target.value as MidiView;
+                      // Keep the old switch in step, so an older build still
+                      // shows the card instead of nothing.
+                      onStyle({ midiView: view, showMidiVisualizer: view === 'channels' });
+                    }}
+                  >
+                    <option value="off">off</option>
+                    <option value="channels">channel card</option>
+                    <option value="pianoRoll">piano roll</option>
+                  </select>
                 </Row>
+                {midiViewOf(s) === 'pianoRoll' && (
+                  <>
+                    <Row label="Position">
+                      <Num value={s.midiRollX ?? 96} min={0} max={7000} step={10} onChange={(v) => onStyle({ midiRollX: v })} />
+                      <Num value={s.midiRollY ?? 620} min={0} max={4000} step={10} onChange={(v) => onStyle({ midiRollY: v })} />
+                      <span className="unit">X / Y</span>
+                    </Row>
+                    <Row label="Size">
+                      <Num value={s.midiRollW ?? 1728} min={160} max={7680} step={20} onChange={(v) => onStyle({ midiRollW: v })} />
+                      <Num value={s.midiRollH ?? 300} min={80} max={2160} step={10} onChange={(v) => onStyle({ midiRollH: v })} />
+                      <span className="unit">W / H</span>
+                    </Row>
+                    <Row label="Seconds ahead">
+                      <Num
+                        value={s.midiRollSeconds ?? 8}
+                        min={2}
+                        max={30}
+                        step={1}
+                        onChange={(v) => onStyle({ midiRollSeconds: Math.max(2, Math.min(30, v)) })}
+                      />
+                      <span className="unit">s</span>
+                    </Row>
+                    <Row label="Opacity">
+                      <Num
+                        value={s.midiRollOpacity ?? 1}
+                        min={0.15}
+                        max={1}
+                        step={0.05}
+                        onChange={(v) => onStyle({ midiRollOpacity: Math.max(0.15, Math.min(1, v)) })}
+                      />
+                    </Row>
+                    <div className="empty-hint" style={{ padding: '2px 2px 6px' }}>
+                      Time runs left to right and each instrument keeps its own colour. Muted channels
+                      stay out of the roll. The roll goes into the rendered picture.
+                    </div>
+                  </>
+                )}
+                {midiViewOf(s) === 'channels' && (
+                  <>
                 <Row label="In the video">
                   <label className="chk">
                     <input
@@ -605,6 +658,8 @@ export const Inspector = memo(function Inspector({ project, onStyle }: Props) {
                   Click a channel row in the preview to mute it. The card is a preview control; switch
                   on "draw the card in the render" to see it in the exported picture.
                 </div>
+                  </>
+                )}
               </details>
             )}
 

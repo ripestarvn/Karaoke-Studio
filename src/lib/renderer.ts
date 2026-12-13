@@ -1,5 +1,6 @@
-import { drawMidiVisualizer, drawNoteHighway } from './midiOverlays';
+import { drawMidiVisualizer, drawNoteHighway, drawPianoRoll } from './midiOverlays';
 import {
+  midiViewOf,
   resolveRowStyle,
   rowOf,
   type Align,
@@ -224,7 +225,13 @@ function drawLine(
   let animScale = 1;
   if (opts.karaoke) {
     const pIn = fadeIn > 0 ? Math.max(0, Math.min(1, (time - appear) / fadeIn)) : 1;
-    const pOut = fadeOut > 0 ? Math.max(0, Math.min(1, (leave - time) / fadeOut)) : 1;
+    // Fade out only in the room after the last word: a line that leaves right
+    // when it ends keeps its full colour until the wipe has reached the end.
+    const outFrom = leave - fadeOut;
+    const pOut =
+      fadeOut > 0 && outFrom >= line.end - 0.001
+        ? Math.max(0, Math.min(1, (leave - time) / fadeOut))
+        : 1;
     alpha *= pIn * pOut;
     if (anim === 'roll') moveY = (1 - pIn) * fontSize * 0.55 - (1 - pOut) * fontSize * 0.55;
     else if (anim === 'zoom') animScale = 0.84 + 0.16 * Math.min(pIn, pOut);
@@ -435,9 +442,13 @@ export function drawFrame(
   // drawing runs in the preview, the PNG export and the video render.
   if (project.midi) {
     // The card is a preview control: in the exported picture it appears only
-    // when the project asks for it. The pitch guide always follows its switch.
-    const card = style.showMidiVisualizer && (opts.interactive === true || style.midiVisInOutput === true);
-    if (card) drawMidiVisualizer(ctx, project, t);
+    // when the project asks for it. The piano roll and the pitch guide always
+    // follow their own switch.
+    const view = midiViewOf(style);
+    if (view === 'channels' && (opts.interactive === true || style.midiVisInOutput === true)) {
+      drawMidiVisualizer(ctx, project, t);
+    }
+    if (view === 'pianoRoll') drawPianoRoll(ctx, project, t);
     if (style.showNoteHighway) drawNoteHighway(ctx, project, t);
   }
 

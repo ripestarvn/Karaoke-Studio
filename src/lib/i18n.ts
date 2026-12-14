@@ -180,6 +180,7 @@ const VI: Record<string, string> = {
   Stop: 'Dừng',
   'Play / Pause (Space)': 'Phát / Tạm dừng (Space)',
   'no audio': 'chưa có âm thanh',
+  Back: 'Quay lại',
 
   // Lyric list
   Row: 'Hàng',

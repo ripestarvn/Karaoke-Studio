@@ -1494,7 +1494,7 @@ export default function App() {
   };
 
   return (
-    <div className="app" data-pane={pane}>
+    <div className={`app${welcome ? ' is-welcome' : ''}`} data-pane={pane}>
       {/* Phone only: a compact header with a way back to the project list. */}
       {!welcome && (
         <div className="phone-head">
@@ -1506,15 +1506,23 @@ export default function App() {
               setWelcome(true);
             }}
           >
-            ‹
+            ‹ <span>{t('Back')}</span>
           </button>
           <div className="ph-title">
             <b>{project.title || 'Untitled'}</b>
             <small>{audioName || t('no audio')}</small>
           </div>
-          <button className="ph-save" aria-label="Save project" onClick={() => void saveProject()}>
-            ⤓
-          </button>
+          <div className="ph-actions">
+            <button className="ph-icon" aria-label="About" onClick={() => setAboutOpen(true)}>
+              i
+            </button>
+            <button className="ph-icon" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+              ⚙
+            </button>
+            <button className="ph-save" aria-label="Save project" onClick={() => void saveProject()}>
+              ⤓
+            </button>
+          </div>
         </div>
       )}
       <MenuBar menus={menus} documentName={`${project.title}${audioName ? ' — ' + audioName : ''}`} />
@@ -1542,6 +1550,24 @@ export default function App() {
       ) : (
         <>
       <div className="workspace">
+        {/* Phone, held sideways: the panel switch sits in the right column. */}
+        <nav className="mobile-tabs sidebar-tabs" aria-label="Editor panels">
+          {([
+            ['lyrics', 'Lyrics', '☰'],
+            ['style', 'Style', '🎨'],
+          ] as const).map(([key, label, icon]) => (
+            <button
+              key={key}
+              data-key={key}
+              className={pane === key ? 'on' : ''}
+              aria-pressed={pane === key}
+              onClick={() => setPane(key)}
+            >
+              <span aria-hidden="true">{icon}</span>
+              {label}
+            </button>
+          ))}
+        </nav>
         <LyricList
           lines={project.lines}
           selectedId={selectedId}

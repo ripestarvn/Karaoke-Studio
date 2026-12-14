@@ -746,6 +746,8 @@ kbd {
 
 /* Hidden on desktop; the editor shows every panel at once there. */
 .mobile-tabs { display: none; }
+/* The landscape phone puts this copy of the tabs in the right column. */
+.sidebar-tabs { display: none; }
 /* Phone-only chrome: the compact header and the round tap button. */
 .phone-head, .tap-bubble { display: none; }
 
@@ -890,17 +892,17 @@ kbd {
   /* Same idea as the reference phone app: near-black page, rounded cards,
      one red accent for the active tab and the main action. */
   :root {
-    --bg: #0f0f13;
-    --panel: #1a1a20;
-    --panel-2: #24242b;
-    --panel-3: #15151a;
+    --bg: #101013;
+    --panel: #1a1a1f;
+    --panel-2: #232329;
+    --panel-3: #141418;
     --border: #2e2e37;
     --border-soft: #262630;
     --text: #f1f1f4;
     --muted: #9494a1;
-    --accent: #e5484d;
-    --accent-soft: #7d2024;
-    --accent-2: #ff8a3d;
+    --accent: #8b5cf6;
+    --accent-soft: #4c1d95;
+    --accent-2: #f59e0b;
   }
 
   body { background: var(--bg); }
@@ -915,8 +917,8 @@ kbd {
   .menubar .brand { font-size: 12.5px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; flex: none; }
   .menubar .brand .dot {
     width: 10px; height: 10px;
-    background: linear-gradient(135deg, #ff6469, #c41f24);
-    box-shadow: 0 0 10px rgba(229, 72, 77, 0.8);
+    background: linear-gradient(135deg, #c4b5fd, #6d28d9);
+    box-shadow: 0 0 10px rgba(139, 92, 246, 0.8);
   }
   .menu-item > button { padding: 9px 9px; font-size: 13px; color: var(--muted); border-radius: 8px; }
   .menu-item > button:hover { color: var(--text); background: var(--panel-2); }
@@ -948,11 +950,11 @@ kbd {
     color: var(--text);
   }
   .phone-head .ph-save {
-    font-size: 17px;
-    background: linear-gradient(160deg, #f2595e, #c22227);
-    border-color: #ff6b70;
+    font-size: 16px;
+    background: linear-gradient(160deg, #a78bfa, #6d28d9);
+    border-color: #a78bfa;
     color: #fff;
-    box-shadow: 0 4px 14px rgba(229, 72, 77, 0.35);
+    box-shadow: 0 4px 14px rgba(139, 92, 246, 0.35);
   }
   .phone-head .ph-back:active, .phone-head .ph-save:active { transform: scale(0.95); }
   .phone-head .ph-title { flex: 1; min-width: 0; }
@@ -1013,11 +1015,11 @@ kbd {
     padding: 0;
     border-radius: 50%;
     font-size: 15px;
-    background: linear-gradient(160deg, #f2595e, #c22227);
-    border-color: #ff6b70;
-    box-shadow: 0 6px 18px rgba(229, 72, 77, 0.35);
+    background: linear-gradient(160deg, #a78bfa, #6d28d9);
+    border-color: #a78bfa;
+    box-shadow: 0 6px 18px rgba(139, 92, 246, 0.35);
   }
-  .transport .play:hover { background: linear-gradient(160deg, #ff6b70, #d02a2f); }
+  .transport .play:hover { background: linear-gradient(160deg, #c4b5fd, #7c3aed); }
   .transport .play:active { transform: scale(0.96); }
   .transport .timecode { font-size: 14px; }
 
@@ -1102,8 +1104,8 @@ kbd {
   .tl-toolbar { background: var(--panel-2); border-bottom: 1px solid var(--border-soft); }
   .tl-toolbar button { border-radius: 9px; }
   .tl-toolbar button.on {
-    background: linear-gradient(160deg, #f2595e, #c22227);
-    border-color: #ff6b70;
+    background: linear-gradient(160deg, #a78bfa, #6d28d9);
+    border-color: #a78bfa;
     color: #fff;
   }
 
@@ -1118,14 +1120,14 @@ kbd {
   .mobile-tabs button.on span { color: var(--accent); }
 
   /* Launch screen follows the same accent. */
-  .welcome { background: radial-gradient(circle at 20% 0%, rgba(229, 72, 77, 0.16), transparent 60%), #101014; }
+  .welcome { background: radial-gradient(circle at 20% 0%, rgba(139, 92, 246, 0.18), transparent 60%), #101014; }
   .welcome-brand .dot {
-    background: linear-gradient(135deg, #ff6469, #c41f24);
-    box-shadow: 0 0 24px rgba(229, 72, 77, 0.55);
+    background: linear-gradient(135deg, #c4b5fd, #6d28d9);
+    box-shadow: 0 0 24px rgba(139, 92, 246, 0.55);
   }
   .hero-action.primary {
-    background: linear-gradient(160deg, #e5484d, #a31418);
-    border-color: #ff6b70;
+    background: linear-gradient(160deg, #8b5cf6, #4c1d95);
+    border-color: #a78bfa;
   }
   .hero-action.primary .hero-icon { color: #fff; }
   .welcome-projects { background: #15151a; border-top-color: var(--border-soft); }
@@ -1148,28 +1150,161 @@ kbd {
     padding-bottom: 0;
   }
 
-  /* The menus carry the title, so the extra header row is dropped. */
-  .phone-head { display: none; }
-  .menubar { height: 34px; }
+  /* Same dark + purple look as the phone build (wide phones skip the
+     narrow-screen block, so the palette is repeated here). */
+  :root {
+    --bg: #101013;
+    --panel: #1a1a1f;
+    --panel-2: #232329;
+    --panel-3: #141418;
+    --border: #2e2e37;
+    --border-soft: #262630;
+    --text: #f1f1f4;
+    --muted: #9494a1;
+    --accent: #8b5cf6;
+    --accent-soft: #4c1d95;
+    --accent-2: #f59e0b;
+  }
+  body { background: var(--bg); }
+  button { border-radius: 9px; }
+  input, select, textarea { border-radius: 9px; }
+  .panel.center { background: var(--panel-3); }
+  .hero-action.primary { background: linear-gradient(160deg, #8b5cf6, #4c1d95); border-color: #a78bfa; }
+
+  /* Header of the reference GUI: back, song name, quick icons. */
+  .phone-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    padding: 5px 8px;
+    background: #141418;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .phone-head .ph-back {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: 30px;
+    padding: 0 12px 0 8px;
+    border-radius: 9px;
+    background: #232329;
+    border: 1px solid var(--border);
+    font-size: 19px;
+    line-height: 1;
+  }
+  .phone-head .ph-back span { font-size: 12.5px; }
+  .phone-head .ph-title { display: flex; flex: 1; justify-content: center; min-width: 0; }
+  .phone-head .ph-title b {
+    max-width: 46vw;
+    padding: 5px 16px;
+    border-radius: 8px;
+    background: #232329;
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone-head .ph-title small { display: none; }
+  .phone-head .ph-actions { display: flex; gap: 6px; }
+  .phone-head .ph-icon,
+  .phone-head .ph-save {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
+    background: #232329;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .phone-head .ph-icon { font-size: 13px; font-family: Georgia, serif; }
+  .phone-head .ph-save {
+    background: linear-gradient(160deg, #a78bfa, #6d28d9);
+    border-color: #a78bfa;
+    color: #fff;
+    font-size: 15px;
+  }
+  .menubar { height: 30px; background: #141418; border-bottom: 1px solid var(--border-soft); }
   .menu-item > button { padding: 7px 9px; font-size: 12.5px; }
-  .menu-drop { top: 34px; max-height: 76vh; }
+  .menu-drop { top: 30px; max-height: 76vh; }
 
   /* The title is hidden on the launch screen, so the name is not shown twice. */
   .menubar .docname { display: none; }
   .phone-head ~ .menubar .docname { display: block; font-size: 11.5px; }
 
-  .workspace {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    padding: 6px;
-    gap: 6px;
+  /* Picture and tracks on the left, the open panel down the right side.
+     The workspace stops being a box, so its panels join the page grid. */
+  .app:not(.is-welcome) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 42%);
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   }
-  .workspace > .panel { border-radius: 12px; }
-  .workspace > .panel.center { display: flex; grid-column: 1; grid-row: 1; position: relative; }
-  .app[data-pane="lyrics"] .workspace > .panel.left { display: flex; grid-column: 2; grid-row: 1; }
-  .app[data-pane="style"] .workspace > .panel.right { display: flex; grid-column: 2; grid-row: 1; }
-  .app[data-pane="preview"] .workspace,
-  .app[data-pane="timeline"] .workspace { grid-template-columns: minmax(0, 1fr); }
+  .phone-head { grid-column: 1 / -1; grid-row: 1; }
+  .menubar { grid-column: 1 / -1; grid-row: 2; }
+  .workspace { display: contents; }
+
+  .workspace > .panel { border-radius: 12px; overflow: hidden; }
+  .workspace > .panel.center {
+    display: flex;
+    grid-column: 1;
+    grid-row: 4;
+    margin: 6px 0 0 6px;
+    position: relative;
+  }
+  .workspace > .panel.left,
+  .workspace > .panel.right {
+    display: none;
+    grid-column: 2;
+    grid-row: 4 / span 2;
+    margin: 6px;
+  }
+  .app[data-pane="lyrics"] .workspace > .panel.left { display: flex; }
+  .app[data-pane="style"] .workspace > .panel.right,
+  .app[data-pane="preview"] .workspace > .panel.right,
+  .app[data-pane="timeline"] .workspace > .panel.right { display: flex; }
+
+  /* The row of panel tabs sits at the head of the right column. */
+  .mobile-tabs:not(.sidebar-tabs) { display: none; }
+  .workspace > .sidebar-tabs {
+    display: flex;
+    grid-column: 2;
+    grid-row: 3;
+    height: 34px;
+    margin: 6px 6px 0;
+    padding: 0 4px;
+    gap: 2px;
+    background: #1a1a1f;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .sidebar-tabs button {
+    flex: 1;
+    flex-direction: row;
+    gap: 6px;
+    height: 32px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .sidebar-tabs button span { font-size: 13px; }
+  .sidebar-tabs button.on {
+    color: #fff;
+    background: rgba(139, 92, 246, 0.2);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .app[data-pane="preview"] .sidebar-tabs button[data-key="style"] {
+    color: #fff;
+    background: rgba(139, 92, 246, 0.2);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
 
   .stage-wrap { padding: 6px; }
   .transport {
@@ -1224,11 +1359,30 @@ kbd {
   .tl-toolbar button { padding: 5px 9px; font-size: 12px; }
   .tl-canvas-wrap, .tl-canvas-wrap canvas { height: 128px; }
 
-  /* Timeline open: drop the empty picture and give the tracks the height. */
-  .app[data-pane="timeline"] .workspace { flex: none; }
-  .app[data-pane="timeline"] .stage-wrap { display: none; }
-  .app[data-pane="timeline"] .bottom { flex: 1 1 auto; min-height: 0; }
-  .app[data-pane="timeline"] .tl-canvas-wrap { margin: auto 0; }
+  /* The tracks stay under the picture, like the reference GUI. */
+  .bottom {
+    display: flex;
+    flex: 0 0 auto;
+    grid-column: 1;
+    grid-row: 5;
+    height: 30vh;
+    min-height: 112px;
+    margin: 6px 0 6px 6px;
+  }
+  .tl-canvas-wrap, .tl-canvas-wrap canvas { height: calc(30vh - 46px); min-height: 66px; }
+
+  /* Settings blocks look like the cards of the reference GUI. */
+  .inspector-body { padding: 8px; }
+  .group {
+    margin-bottom: 8px;
+    padding: 0 10px 6px;
+    background: #1c1c21;
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+  }
+  .group > summary { padding: 8px 0; color: #c4b5fd; }
+  .tabs { padding: 2px 8px 0; }
+  .tabs button { padding: 7px 12px; font-size: 12.5px; }
 
   .toast { bottom: calc(56px + env(safe-area-inset-bottom)); }
 

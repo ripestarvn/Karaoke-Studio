@@ -31,7 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fadeEnabled: true,
   fadeIn: 500,
   fadeOut: 1000,
-  midiView: 'off',
+  midiView: 'pianoRoll',
   showNoteHighway: true,
 };
 
@@ -61,10 +61,10 @@ export function loadSettings(): AppSettings {
       fadeIn: Math.max(0, Math.min(4000, num(saved.fadeIn, DEFAULT_SETTINGS.fadeIn))),
       fadeOut: Math.max(0, Math.min(4000, num(saved.fadeOut, DEFAULT_SETTINGS.fadeOut))),
       midiView:
-        saved.midiView === 'channels' || saved.midiView === 'pianoRoll' || saved.midiView === 'off'
+        saved.midiView === 'pianoRoll' || saved.midiView === 'off'
           ? saved.midiView
-          : saved.showMidiVisualizer === true
-            ? 'channels'
+          : saved.midiView === 'channels' || saved.showMidiVisualizer === true
+            ? 'pianoRoll'
             : DEFAULT_SETTINGS.midiView,
       showNoteHighway: saved.showNoteHighway !== false,
     };

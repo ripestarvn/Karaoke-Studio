@@ -201,6 +201,32 @@ export interface ProjectMidi {
   muted?: number[];
 }
 
+/** One structure part on the song timeline: a tag image shown at its time. */
+export interface StructurePart {
+  id: string;
+  /** Key of the tag image under public/tags (intro, verse, chorus…). */
+  tag: string;
+  start: number;
+  end: number;
+}
+
+/** Song info card drawn at the start of the video, plus the structure track. */
+export interface SongInfo {
+  enabled: boolean;
+  title: string;
+  artist: string;
+  producer: string;
+  language: string;
+  /** Cover art as a data URL; empty when there is none. */
+  cover: string;
+  /** Seconds the card starts to show (from the start of the video). */
+  from: number;
+  /** Seconds the card is gone. */
+  to: number;
+  /** Parts of the song; each part shows its tag in the bottom-left corner. */
+  parts: StructurePart[];
+}
+
 export interface Project {
   version: number;
   title: string;
@@ -210,6 +236,8 @@ export interface Project {
   kas?: KasTemplate;
   /** Present when a MIDI / KAR file was imported. */
   midi?: ProjectMidi;
+  /** Song info card and structure tags. */
+  songInfo?: SongInfo;
 }
 
 export interface BackgroundMedia {
@@ -265,13 +293,13 @@ export const DEFAULT_STYLE: Style = {
   holdTime: 1.5,
   fadeEnabled: true,
   showMidiVisualizer: false,
-  midiView: 'off',
+  midiView: 'pianoRoll',
   midiRollX: 96,
-  midiRollY: 620,
+  midiRollY: 32,
   midiRollW: 1728,
-  midiRollH: 300,
+  midiRollH: 540,
   midiRollOpacity: 1,
-  midiRollSeconds: 8,
+  midiRollSeconds: 4,
   showNoteHighway: true,
   midiVisInOutput: false,
   midiVisX: 24,
@@ -289,12 +317,12 @@ export const DEFAULT_STYLE: Style = {
 };
 
 /**
- * Which MIDI picture to draw. Projects saved before the piano roll existed
- * only carry the showMidiVisualizer switch.
+ * Which MIDI picture to draw. The falling piano roll took the place of the
+ * old channel card, so projects that still ask for the card get the roll.
  */
 export function midiViewOf(style: Style): MidiView {
-  if (style.midiView) return style.midiView;
-  return style.showMidiVisualizer ? 'channels' : 'off';
+  if (style.midiView) return style.midiView === 'off' ? 'off' : 'pianoRoll';
+  return style.showMidiVisualizer ? 'pianoRoll' : 'off';
 }
 
 export function createProject(): Project {

@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('karaokeYtdlp', {
 contextBridge.exposeInMainWorld('karaokeStems', {
   probe: () => ipcRenderer.invoke('stems:probe'),
   choose: () => ipcRenderer.invoke('stems:choose'),
+  chooseCli: () => ipcRenderer.invoke('stems:choose-cli'),
   start: (options) => ipcRenderer.invoke('stems:start', options),
   cancel: (jobId) => ipcRenderer.invoke('stems:cancel', jobId),
   reveal: (file) => ipcRenderer.invoke('ytdlp:reveal', file),

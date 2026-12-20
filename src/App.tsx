@@ -10,14 +10,14 @@ import {
   cloneRows,
   createProject,
   DEFAULT_STYLE,
-  midiViewOf,
   rowOf,
   type BackgroundMedia,
   type Line,
   type Project,
+  type SongInfo,
   type Style,
 } from './types';
-import { distributeWords, parseLyricsFile, parsePlainText } from './lib/parsers';
+import { alignWords, distributeWords, parseLyricsFile, parsePlainText } from './lib/parsers';
 import {
   channelInstrument,
   decodeTextBytes,
@@ -46,7 +46,9 @@ import { Welcome } from './components/Welcome';
 import { YouTubeDialog } from './components/YouTubeDialog';
 import { StemDialog } from './components/StemDialog';
 import { SettingsDialog } from './components/SettingsDialog';
-import { midiVisualizerHit } from './lib/midiOverlays';
+import { SongInfoDialog } from './components/SongInfoDialog';
+import { ExportVideoDialog, type ExportChoice } from './components/ExportVideoDialog';
+import { WordEditDialog } from './components/WordEditDialog';
 import { loadSettings, saveSettings, settingsToStyle, type AppSettings } from './lib/settings';
 import {
   deleteProject as deleteLibraryProject,
@@ -196,7 +198,7 @@ export default function App() {
   const [pasteText, setPasteText] = useState('');
   const [pasteSpread, setPasteSpread] = useState(true);
   const [pasteAppend, setPasteAppend] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exportStage, setExportStage] = useState<'closed' | 'options' | 'progress'>('closed');
   const [exportProgress, setExportProgress] = useState(0);
   /** The running render uses ffmpeg (desktop) instead of real-time recording. */
   const [ffmpegRender, setFfmpegRender] = useState(false);
@@ -215,6 +217,10 @@ export default function App() {
   const [stemOpen, setStemOpen] = useState(false);
   /** One dialog for language, fonts, colours, lyric timing and MIDI options. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Song info card and structure editor. */
+  const [songInfoOpen, setSongInfoOpen] = useState(false);
+  /** Syllable cell picked in the timeline for text editing. */
+  const [wordEdit, setWordEdit] = useState<{ lineId: string; wordIndex: number } | null>(null);
   /** Name of the active MIDI soundfont (a chosen .sf2/.dls, or Windows gm.dls). */
   const [soundfontName, setSoundfontName] = useState('');
   /** A parsed .mid / .kar waiting for the melody channel and lyric choice. */
@@ -540,7 +546,7 @@ export default function App() {
       if (patch.fadeOut !== undefined) style.fadeOut = patch.fadeOut;
       if (patch.midiView !== undefined) {
         style.midiView = patch.midiView;
-        style.showMidiVisualizer = patch.midiView === 'channels';
+        style.showMidiVisualizer = false;
       }
       if (patch.showNoteHighway !== undefined) style.showNoteHighway = patch.showNoteHighway;
       if (Object.keys(style).length) updateStyle(style);
@@ -573,6 +579,28 @@ export default function App() {
         .sort((a, b) => a.start - b.start);
       return { ...p, lines };
     });
+  }, []);
+
+  const applySongInfo = useCallback((songInfo: SongInfo) => {
+    setProject((p) => ({ ...p, songInfo }));
+    setSongInfoOpen(false);
+  }, []);
+
+  /** Replace the text of one syllable and keep the line text in step, spaces intact. */
+  const applyWordEdit = useCallback((lineId: string, wordIndex: number, nextText: string) => {
+    setProject((p) => ({
+      ...p,
+      lines: p.lines.map((line) => {
+        if (line.id !== lineId) return line;
+        const words = line.words.map((w, i) => (i === wordIndex ? { ...w, text: nextText } : w));
+        const aligned = alignWords(line.text, line.words.map((w) => w.text));
+        const text = aligned
+          ? aligned.gaps.map((gap, i) => gap + (words[i]?.text ?? '')).join('') + aligned.tail
+          : words.map((w) => w.text).join(' ');
+        return { ...line, words, text };
+      }),
+    }));
+    setWordEdit(null);
   }, []);
 
   const addLine = useCallback(() => {
@@ -1200,7 +1228,7 @@ export default function App() {
     }
   }, [engine, notify]);
 
-  const exportVideo = useCallback(async () => {
+  const exportVideo = useCallback(() => {
     const p = projectRef.current;
     if (!engine.hasAudio) {
       notify('Import an audio file first.');
@@ -1210,41 +1238,59 @@ export default function App() {
       notify('Add lyrics before rendering a video.');
       return;
     }
-    cancelRef.current = { cancelled: false };
-    setExporting(true);
     setExportProgress(0);
-    engine.pause();
-    try {
-      // The desktop build encodes offline with ffmpeg; the browser build can only
-      // record the canvas in real time.
-      const offline = await ffmpegRenderAvailable();
-      setFfmpegRender(offline);
-      if (offline) {
-        const result = await renderVideoFfmpeg(p, bgRef.current, engine, {
-          audioDataUrl: audioDataRef.current,
-          suggestedName: safeName(p.title),
-          signal: cancelRef.current,
-          onProgress: (ratio) => setExportProgress(ratio),
-        });
-        if ('canceled' in result) notify('Render cancelled.');
-        else notify(`Video exported with ffmpeg: ${result.path}`);
-      } else {
-        const { blob, extension } = await recordVideo(engine, p, bgRef.current, {
-          fps: 30,
-          signal: cancelRef.current,
-          onProgress: (ratio) => setExportProgress(ratio),
-        });
-        downloadBlob(blob, `${safeName(p.title)}.${extension}`);
-        notify(`Video exported (${extension.toUpperCase()}, ${(blob.size / 1048576).toFixed(1)} MB).`);
-      }
-    } catch (e) {
-      notify(`Video export failed: ${(e as Error).message}`);
-    } finally {
-      setExporting(false);
-      setExportProgress(0);
-      setFfmpegRender(false);
-    }
+    setExportStage('options');
   }, [engine, notify]);
+
+  const startExport = useCallback(
+    async (choice: ExportChoice) => {
+      const p = projectRef.current;
+      cancelRef.current = { cancelled: false };
+      setExportStage('progress');
+      setExportProgress(0);
+      engine.pause();
+      try {
+        // The desktop build encodes offline with ffmpeg; the browser build can only
+        // record the canvas in real time.
+        const offline = await ffmpegRenderAvailable();
+        setFfmpegRender(offline);
+        const height = choice.height;
+        const width = Math.max(16, Math.round((height * p.style.width) / p.style.height / 2) * 2);
+        if (offline) {
+          const result = await renderVideoFfmpeg(p, bgRef.current, engine, {
+            audioDataUrl: audioDataRef.current,
+            suggestedName: safeName(p.title),
+            width,
+            height,
+            fps: choice.fps,
+            format: choice.format,
+            signal: cancelRef.current,
+            onProgress: (ratio) => setExportProgress(ratio),
+          });
+          if ('canceled' in result) notify('Render cancelled.');
+          else notify(`Video exported with ffmpeg: ${result.path}`);
+        } else {
+          const { blob, extension } = await recordVideo(engine, p, bgRef.current, {
+            fps: choice.fps,
+            width,
+            height,
+            format: choice.format,
+            signal: cancelRef.current,
+            onProgress: (ratio) => setExportProgress(ratio),
+          });
+          downloadBlob(blob, `${safeName(p.title)}.${extension}`);
+          notify(`Video exported (${extension.toUpperCase()}, ${(blob.size / 1048576).toFixed(1)} MB).`);
+        }
+      } catch (e) {
+        notify(`Video export failed: ${(e as Error).message}`);
+      } finally {
+        setExportStage('closed');
+        setExportProgress(0);
+        setFfmpegRender(false);
+      }
+    },
+    [engine, notify],
+  );
 
   /* --------------------------------------------------------------- paste */
 
@@ -1423,6 +1469,8 @@ export default function App() {
           { sep: true },
           { label: 'Separate vocals / instrumental…', onClick: () => setStemOpen(true) },
           { sep: true },
+          { label: 'Song info & structure…', onClick: () => setSongInfoOpen(true) },
+          { sep: true },
           { label: 'Paste lyrics…', onClick: () => setPasteOpen(true) },
           { label: 'Generate syllables for selection', onClick: generateWords },
           { label: 'Spread lines evenly', onClick: autoDistribute },
@@ -1588,11 +1636,6 @@ export default function App() {
             background={background}
             engine={engine}
             hasLines={project.lines.length > 0}
-            onCanvasClick={(x, y) => {
-              if (!project.midi || midiViewOf(project.style) !== 'channels') return;
-              const channel = midiVisualizerHit(project, x, y);
-              if (channel != null) toggleMidiMute(channel);
-            }}
           />
           <Transport
             now={now}
@@ -1623,7 +1666,7 @@ export default function App() {
           </button>
         </div>
 
-        <Inspector project={project} onStyle={updateStyle} />
+        <Inspector project={project} onStyle={updateStyle} onMuteChannel={toggleMidiMute} />
       </div>
 
       <Timeline
@@ -1639,6 +1682,10 @@ export default function App() {
         onAutoDistribute={autoDistribute}
         onGenerateWords={generateWords}
         onMidiChannel={setMidiChannel}
+        onEditWord={(lineId, wordIndex) => setWordEdit({ lineId, wordIndex })}
+        onUpdateParts={(parts) =>
+          setProject((p) => (p.songInfo ? { ...p, songInfo: { ...p.songInfo, parts } } : p))
+        }
       />
 
       <nav className="mobile-tabs" aria-label="Editor panels">
@@ -1886,6 +1933,32 @@ export default function App() {
         />
       )}
 
+      {songInfoOpen && (
+        <SongInfoDialog
+          projectTitle={project.title}
+          info={project.songInfo}
+          duration={engine.duration}
+          onSave={applySongInfo}
+          onClose={() => setSongInfoOpen(false)}
+        />
+      )}
+
+      {wordEdit &&
+        (() => {
+          const line = project.lines.find((l) => l.id === wordEdit.lineId);
+          const word = line?.words[wordEdit.wordIndex];
+          if (!line || !word) return null;
+          return (
+            <WordEditDialog
+              key={`${wordEdit.lineId}:${wordEdit.wordIndex}`}
+              lineText={line.text}
+              value={word.text}
+              onSave={(text) => applyWordEdit(line.id, wordEdit.wordIndex, text)}
+              onClose={() => setWordEdit(null)}
+            />
+          );
+        })()}
+
       {settingsOpen && (
         <SettingsDialog
           project={project}
@@ -1913,32 +1986,18 @@ export default function App() {
         />
       )}
 
-      {exporting && (
-        <div className="overlay">
-          <div className="dialog" style={{ width: 460 }}>
-            <h2>Rendering video…</h2>
-            <div className="body">
-              <div className="muted">
-                {ffmpegRender
-                  ? 'Every frame is drawn and piped straight into ffmpeg, so the audio and the lyrics stay frame-accurate even if this window is in the background.'
-                  : 'The composition is rendered in real time so the audio stays perfectly in sync. Keep this window in the foreground until it finishes.'}
-              </div>
-              <div className="progress">
-                <div style={{ width: `${Math.round(exportProgress * 100)}%` }} />
-              </div>
-              <div className="muted">{Math.round(exportProgress * 100)}%</div>
-            </div>
-            <div className="foot">
-              <button
-                onClick={() => {
-                  cancelRef.current.cancelled = true;
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+      {exportStage !== 'closed' && (
+        <ExportVideoDialog
+          stage={exportStage}
+          progress={exportProgress}
+          offline={ffmpegRender}
+          aspect={project.style.width / project.style.height}
+          onStart={(choice) => void startExport(choice)}
+          onCancel={() => {
+            cancelRef.current.cancelled = true;
+          }}
+          onClose={() => setExportStage('closed')}
+        />
       )}
 
       {toast && <div className="toast">{toast}</div>}

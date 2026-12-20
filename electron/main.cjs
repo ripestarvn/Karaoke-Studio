@@ -615,13 +615,113 @@ function writeStemSettings(patch) {
   }
 }
 
-function stemModelDirs() {
+function localAppRoots() {
   const local = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || os.homedir(), 'AppData', 'Local');
   const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
   const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  return [local, programFiles, programFilesX86].map((root) =>
-    path.join(root, root === local ? path.join('Programs', 'Ultimate Vocal Remover') : 'Ultimate Vocal Remover', 'models', 'MDX_Net_Models'),
-  );
+  return [
+    { root: local, prefix: ['Programs'] },
+    { root: programFiles, prefix: [] },
+    { root: programFilesX86, prefix: [] },
+  ];
+}
+
+/** UVR 5 and UVR 6 install folders, default locations on Windows. */
+function uvrInstallDirs() {
+  const names = ['Ultimate Vocal Remover 6', 'Ultimate Vocal Remover'];
+  const dirs = [];
+  for (const { root, prefix } of localAppRoots()) {
+    for (const name of names) dirs.push(path.join(root, ...prefix, name));
+  }
+  return dirs;
+}
+
+function stemModelDirs() {
+  return uvrInstallDirs().map((dir) => path.join(dir, 'models', 'MDX_Net_Models'));
+}
+
+/** UVR 6's command line tool, next to UVR.exe. Empty when UVR 6 is not installed. */
+function findUvrCli() {
+  const saved = readStemSettings().uvrCli;
+  if (saved && fs.existsSync(saved)) return saved;
+  for (const dir of uvrInstallDirs()) {
+    const cli = path.join(dir, 'UVR_CLI.exe');
+    if (fs.existsSync(cli)) return cli;
+  }
+  return '';
+}
+
+/** Run UVR_CLI.exe and collect its output. */
+function runCli(cli, args, timeoutMs = 30000) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let proc;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    };
+    try {
+      proc = spawn(cli, args, { windowsHide: true });
+    } catch (e) {
+      resolve({ code: -1, stdout: '', stderr: e.message });
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {
+        /* already gone */
+      }
+      finish(-1);
+    }, timeoutMs);
+    proc.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+    });
+    proc.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    proc.on('error', (err) => {
+      stderr = err.message;
+      finish(-1);
+    });
+    proc.on('close', (code) => finish(code ?? -1));
+  });
+}
+
+/** Read the model list that `UVR_CLI list-models` prints, grouped by architecture. */
+function parseCliModels(text) {
+  const models = [];
+  const methods = { 'VR Arc': 'vr', 'MDX-Net': 'mdx', Demucs: 'demucs' };
+  let method = '';
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const head = line.match(/^(.+?)\s*\(\d+\)\s*:$/);
+    if (head) {
+      method = methods[head[1].trim()] || '';
+      continue;
+    }
+    if (!method) continue;
+    if (/\[needs setup\]/i.test(line)) continue;
+    const name = line.replace(/\s*\[known\]\s*$/i, '').trim();
+    if (name) models.push({ method, name });
+  }
+  return models;
+}
+
+/** Ask UVR 6 which models it can run. */
+async function probeUvr6() {
+  const cli = findUvrCli();
+  if (!cli) return { cli: '', models: [], error: '' };
+  const result = await runCli(cli, ['list-models']);
+  if (result.code !== 0) {
+    return { cli, models: [], error: (result.stderr || result.stdout).trim().slice(0, 400) || 'UVR_CLI.exe did not list its models.' };
+  }
+  return { cli, models: parseCliModels(result.stdout), error: '' };
 }
 
 function stemModule() {
@@ -659,9 +759,26 @@ function findStemModels() {
   return { models, dirs, error: stems.error || '', ffmpeg: ffmpegPath() };
 }
 
-ipcMain.handle('stems:probe', () => {
+ipcMain.handle('stems:probe', async () => {
   const { models, dirs, error, ffmpeg } = findStemModels();
-  return { ok: !error, models, dirs, error, ffmpeg: !!ffmpeg };
+  const uvr6 = await probeUvr6();
+  return { ok: !error, models, dirs, error, ffmpeg: !!ffmpeg, uvr6 };
+});
+
+ipcMain.handle('stems:choose-cli', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Select UVR 6 command line (UVR_CLI.exe)',
+    properties: ['openFile'],
+    filters: [{ name: 'UVR 6 command line', extensions: ['exe'] }],
+  });
+  if (canceled || !filePaths[0]) return { ok: false, canceled: true };
+  writeStemSettings({ uvrCli: filePaths[0] });
+  const uvr6 = await probeUvr6();
+  if (!uvr6.models.length) {
+    return { ok: false, cli: filePaths[0], uvr6, error: uvr6.error || 'That file did not list any UVR 6 models.' };
+  }
+  return { ok: true, cli: filePaths[0], uvr6 };
 });
 
 ipcMain.handle('stems:choose', async (event) => {
@@ -753,8 +870,14 @@ ipcMain.handle('stems:start', async (event, opts) => {
   const binary = ffmpegPath();
   if (!binary) return { ok: false, error: 'This build has no ffmpeg binary.' };
   const modelFile = String(opts?.modelFile || '');
-  if (!modelFile || !fs.existsSync(modelFile)) return { ok: false, error: 'Pick a separator model first.' };
-  if (!stems.isSupportedModel(modelFile)) return { ok: false, error: 'That model is not supported by this build.' };
+  const uvr = opts?.uvr && opts.uvr.model ? { method: String(opts.uvr.method || 'mdx'), model: String(opts.uvr.model) } : null;
+  if (uvr) {
+    const cli = findUvrCli();
+    if (!cli || !fs.existsSync(cli)) return { ok: false, error: 'UVR 6 command line (UVR_CLI.exe) was not found.' };
+  } else {
+    if (!modelFile || !fs.existsSync(modelFile)) return { ok: false, error: 'Pick a separator model first.' };
+    if (!stems.isSupportedModel(modelFile)) return { ok: false, error: 'That model is not supported by this build.' };
+  }
 
   const dataUrl = String(opts?.audio || '');
   const comma = dataUrl.indexOf(',');
@@ -776,8 +899,86 @@ ipcMain.handle('stems:start', async (event, opts) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
   };
 
+  let outDir = '';
   void (async () => {
     try {
+      if (uvr) {
+        const cli = findUvrCli();
+        if (!cli || !fs.existsSync(cli)) throw new Error('UVR 6 command line (UVR_CLI.exe) was not found.');
+        outDir = path.join(os.tmpdir(), `${token}-out`);
+        fs.mkdirSync(outDir, { recursive: true });
+        const label = `UVR 6 · ${uvr.model}`;
+        const args = [
+          'separate', '--method', uvr.method, '--model', uvr.model,
+          '--defaults', '--format', 'MP3', '--set', 'mp3_bit_set=320k',
+          '--output', outDir, tempFile,
+        ];
+        send('stems:progress', { jobId, percent: 5, stage: `Separating with ${label}…` });
+        await new Promise((resolve, reject) => {
+          const proc = spawn(cli, args, { windowsHide: true });
+          job.proc = proc;
+          let percent = 8;
+          let stderr = '';
+          let pending = '';
+          const onLine = (line) => {
+            const text = line.trim();
+            if (!text) return;
+            const m = text.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+            if (m) percent = Math.min(92, Math.max(percent, Math.round(Number(m[1]) * 0.85) + 5));
+            else if (percent < 88) percent += 1;
+            send('stems:progress', { jobId, percent, stage: `${label}: ${text.slice(0, 90)}` });
+          };
+          proc.stdout.on('data', (chunk) => {
+            pending += chunk.toString();
+            const lines = pending.split(/\r?\n/);
+            pending = lines.pop() || '';
+            lines.forEach(onLine);
+          });
+          proc.stderr.on('data', (chunk) => {
+            stderr = (stderr + chunk.toString()).slice(-4000);
+          });
+          proc.on('error', (err) => {
+            job.proc = null;
+            reject(new Error(err.message));
+          });
+          proc.on('close', (code) => {
+            job.proc = null;
+            if (job.canceled) {
+              reject(Object.assign(new Error('Cancelled.'), { cancelled: true }));
+              return;
+            }
+            if (code === 0) resolve();
+            else reject(new Error(stderr.trim() || `UVR_CLI exited with code ${code}.`));
+          });
+        });
+
+        send('stems:progress', { jobId, percent: 97, stage: 'Saving stems…' });
+        const dir = app.getPath('downloads');
+        fs.mkdirSync(dir, { recursive: true });
+        const base = path.basename(inputName, path.extname(inputName)).replace(/[\\/:*?"<>|]+/g, '-');
+        const produced = fs.readdirSync(outDir);
+        const files = [];
+        for (const target of [
+          { stem: 'instrumental', label: 'Instrumental' },
+          { stem: 'vocals', label: 'Vocals' },
+        ]) {
+          const match = produced.find((n) => new RegExp(`\\(${target.label}\\)\\.mp3$`, 'i').test(n));
+          if (!match) continue;
+          const file = path.join(dir, `${token} ${base} (${target.label}).mp3`);
+          fs.copyFileSync(path.join(outDir, match), file);
+          files.push({
+            stem: target.stem,
+            name: path.basename(file),
+            path: file,
+            mime: 'audio/mpeg',
+            data: fs.readFileSync(file).toString('base64'),
+          });
+        }
+        if (!files.length) throw new Error('UVR_CLI finished but no MP3 stems were found.');
+        send('stems:done', { jobId, ok: true, model: label, files });
+        return;
+      }
+
       send('stems:progress', { jobId, percent: 2, stage: 'Reading audio…' });
       const audio = await decodeAudioFile(binary, tempFile);
       if (!audio.left.length) throw new Error('That file has no audio at 44.1 kHz.');
@@ -827,6 +1028,13 @@ ipcMain.handle('stems:start', async (event, opts) => {
     } finally {
       stemJobs.delete(jobId);
       removeTemp(tempFile);
+      if (outDir) {
+        try {
+          fs.rmSync(outDir, { recursive: true, force: true });
+        } catch {
+          /* already gone */
+        }
+      }
     }
   })();
 
@@ -835,7 +1043,14 @@ ipcMain.handle('stems:start', async (event, opts) => {
 
 ipcMain.handle('stems:cancel', (_event, jobId) => {
   const job = stemJobs.get(String(jobId));
-  if (job) job.canceled = true;
+  if (job) {
+    job.canceled = true;
+    try {
+      job.proc?.kill();
+    } catch {
+      /* already gone */
+    }
+  }
   return { ok: !!job };
 });
 
@@ -853,11 +1068,22 @@ ipcMain.handle('render:start', async (event, opts) => {
   const fps = Math.max(1, Math.min(120, Math.round(Number(opts?.fps) || 30)));
   const suggested = String(opts?.suggestedName || 'karaoke').replace(/[\\/:*?"<>|]+/g, '-');
 
+  const FORMATS = {
+    mp4: { name: 'MP4 video', ext: 'mp4' },
+    mov: { name: 'QuickTime movie', ext: 'mov' },
+    mkv: { name: 'Matroska video', ext: 'mkv' },
+    webm: { name: 'WebM video', ext: 'webm' },
+  };
+  const formatKey = Object.prototype.hasOwnProperty.call(FORMATS, String(opts?.format || '').toLowerCase())
+    ? String(opts.format).toLowerCase()
+    : 'mp4';
+  const format = FORMATS[formatKey];
+
   const win = BrowserWindow.fromWebContents(event.sender);
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     title: 'Save karaoke video',
-    defaultPath: path.join(app.getPath('videos'), `${suggested}.mp4`),
-    filters: [{ name: 'MP4 video', extensions: ['mp4'] }],
+    defaultPath: path.join(app.getPath('videos'), `${suggested}.${format.ext}`),
+    filters: [{ name: format.name, extensions: [format.ext] }],
   });
   if (canceled || !filePath) return { ok: false, canceled: true };
 
@@ -892,9 +1118,15 @@ ipcMain.handle('render:start', async (event, opts) => {
   ];
   const frameBytes = width * height * 4;
   if (audioFile) args.push('-i', audioFile);
-  args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p');
-  if (audioFile) args.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
-  args.push('-movflags', '+faststart', filePath);
+  if (formatKey === 'webm') {
+    args.push('-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '30', '-deadline', 'good', '-cpu-used', '2', '-row-mt', '1', '-pix_fmt', 'yuv420p');
+    if (audioFile) args.push('-c:a', 'libopus', '-b:a', '192k', '-shortest');
+  } else {
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p');
+    if (audioFile) args.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
+    if (formatKey !== 'mkv') args.push('-movflags', '+faststart');
+  }
+  args.push(filePath);
 
   const proc = spawn(binary, args, { stdio: ['pipe', 'ignore', 'pipe'] });
   const job = { proc, filePath, audioFile, frameBytes, stderr: '', canceled: false };

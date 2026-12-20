@@ -1,4 +1,5 @@
-import { drawMidiVisualizer, drawNoteHighway, drawPianoRoll } from './midiOverlays';
+import { drawNoteHighway, drawPianoRoll } from './midiOverlays';
+import { drawSongInfo } from './songInfo';
 import {
   midiViewOf,
   resolveRowStyle,
@@ -319,6 +320,8 @@ export interface DrawOptions {
   solid?: boolean;
   /** True in the preview: the channel card is an editing aid, not part of the video. */
   interactive?: boolean;
+  /** Draw at another resolution: the canvas is style pixels times this factor. */
+  scale?: number;
 }
 
 export function drawFrame(
@@ -332,8 +335,9 @@ export function drawFrame(
   const { width, height } = style;
   // Delay Time: the lyrics run `delay` ms behind the audio.
   const t = time - (style.delay || 0) / 1000;
+  const scale = opts.scale && opts.scale > 0 ? opts.scale : 1;
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
   if (backgroundReady(bg) && bg.kind === 'image' && bg.image) {
@@ -435,22 +439,27 @@ export function drawFrame(
     }
     if (!style.showNext) continue;
     const upcoming = nextIn(row, t);
-    if (upcoming) dim(upcoming, row);
+    if (!upcoming) continue;
+    // At the start of the song the row stays empty: no dim preview before the
+    // first line, it only shows when its lead-in starts. The preview is for the
+    // gap between two lines on the same row.
+    const hasEarlier = project.lines.some(
+      (l) => l !== upcoming && rowOf(l) === row && l.end <= upcoming.start,
+    );
+    if (hasEarlier) dim(upcoming, row);
   }
 
   // MIDI overlays sit above the background and below nothing else, so the same
   // drawing runs in the preview, the PNG export and the video render.
   if (project.midi) {
-    // The card is a preview control: in the exported picture it appears only
-    // when the project asks for it. The piano roll and the pitch guide always
-    // follow their own switch.
+    // The falling piano roll and the pitch guide follow their own switch.
     const view = midiViewOf(style);
-    if (view === 'channels' && (opts.interactive === true || style.midiVisInOutput === true)) {
-      drawMidiVisualizer(ctx, project, t);
-    }
     if (view === 'pianoRoll') drawPianoRoll(ctx, project, t);
     if (style.showNoteHighway) drawNoteHighway(ctx, project, t);
   }
+
+  // Song info card and structure tag sit on top of everything else.
+  drawSongInfo(ctx, project, t);
 
   ctx.restore();
 }

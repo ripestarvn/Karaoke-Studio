@@ -1,7 +1,7 @@
 {
   "name": "karaoke-studio",
   "private": true,
-  "version": "1.0.7",
+  "version": "1.0.13",
   "description": "Karaoke Studio - professional karaoke subtitle maker for PC",
   "author": "Karaoke Studio",
   "type": "module",

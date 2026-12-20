@@ -5,12 +5,25 @@ export interface StemModel {
   name: string;
 }
 
+export interface Uvr6Model {
+  method: 'vr' | 'mdx' | 'demucs';
+  name: string;
+}
+
+export interface Uvr6Probe {
+  /** Path of UVR_CLI.exe, or '' when UVR 6 is not found. */
+  cli: string;
+  models: Uvr6Model[];
+  error: string;
+}
+
 export interface StemProbe {
   ok: boolean;
   models: StemModel[];
   dirs: string[];
   error: string;
   ffmpeg: boolean;
+  uvr6?: Uvr6Probe;
 }
 
 export interface StemProgress {
@@ -40,7 +53,13 @@ export interface StemDone {
 interface StemsBridge {
   probe: () => Promise<StemProbe>;
   choose: () => Promise<{ ok: boolean; canceled?: boolean; error?: string; models?: StemModel[]; file?: string }>;
-  start: (options: { audio: string; name: string; modelFile: string }) => Promise<{ ok: boolean; jobId?: string; error?: string }>;
+  chooseCli: () => Promise<{ ok: boolean; canceled?: boolean; error?: string; cli?: string; uvr6?: Uvr6Probe }>;
+  start: (options: {
+    audio: string;
+    name: string;
+    modelFile?: string;
+    uvr?: { method: string; model: string };
+  }) => Promise<{ ok: boolean; jobId?: string; error?: string }>;
   cancel: (jobId: string) => Promise<{ ok: boolean }>;
   reveal: (file: string) => Promise<{ ok: boolean; error?: string }>;
   onProgress: (callback: (progress: StemProgress) => void) => () => void;

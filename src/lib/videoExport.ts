@@ -1,4 +1,5 @@
 import { drawFrame } from './renderer';
+import { preloadSongInfo } from './songInfo';
 import type { AudioEngine } from './audioEngine';
 import type { BackgroundMedia, Project } from '../types';
 
@@ -10,10 +11,11 @@ const MIME_CANDIDATES = [
   'video/mp4',
 ];
 
-function pickMime(): string {
+function pickMime(prefer?: string): string {
   const MR = typeof MediaRecorder !== 'undefined' ? MediaRecorder : null;
+  const list = prefer === 'mp4' ? [...MIME_CANDIDATES].reverse() : MIME_CANDIDATES;
   if (MR && typeof MR.isTypeSupported === 'function') {
-    for (const m of MIME_CANDIDATES) {
+    for (const m of list) {
       if (MR.isTypeSupported(m)) return m;
     }
   }
@@ -22,6 +24,11 @@ function pickMime(): string {
 
 export interface VideoExportOptions {
   fps?: number;
+  /** Output frame size in pixels; defaults to the project style size. */
+  width?: number;
+  height?: number;
+  /** Preferred container: mp4 or webm. */
+  format?: string;
   onProgress?: (ratio: number) => void;
   signal?: { cancelled: boolean };
 }
@@ -40,7 +47,9 @@ export async function recordVideo(
   if (!engine.hasAudio) throw new Error('Import an audio file first.');
   if (typeof MediaRecorder === 'undefined') throw new Error('This browser cannot record video.');
 
-  const { width, height } = project.style;
+  const width = Math.max(16, Math.round(opts.width || project.style.width));
+  const height = Math.max(16, Math.round(opts.height || project.style.height));
+  const scale = width / project.style.width;
   const fps = opts.fps ?? 30;
 
   const canvas = document.createElement('canvas');
@@ -50,13 +59,14 @@ export async function recordVideo(
   if (!ctx) throw new Error('Cannot create rendering surface.');
 
   engine.seek(0);
-  drawFrame(ctx, project, bg, 0, { solid: true });
+  await preloadSongInfo(project.songInfo);
+  drawFrame(ctx, project, bg, 0, { solid: true, scale });
 
   const stream = canvas.captureStream(fps);
   const audioTracks = engine.captureStream().getAudioTracks();
   audioTracks.forEach((track) => stream.addTrack(track));
 
-  const mime = pickMime();
+  const mime = pickMime(opts.format);
   const recorder = new MediaRecorder(stream, {
     mimeType: mime,
     videoBitsPerSecond: Math.max(4_000_000, Math.round(width * height * fps * 0.12)),
@@ -85,7 +95,7 @@ export async function recordVideo(
   await new Promise<void>((resolve) => {
     const loop = () => {
       const t = engine.currentTime;
-      drawFrame(ctx, project, bg, t, { solid: true });
+      drawFrame(ctx, project, bg, t, { solid: true, scale });
       if (video && Number.isFinite(video.duration) && video.duration > 0) {
         let drift = video.currentTime - (t % video.duration);
         if (drift > video.duration / 2) drift -= video.duration;
@@ -117,13 +127,14 @@ export async function recordVideo(
   return { blob, extension: mime.includes('mp4') ? 'mp4' : 'webm' };
 }
 
-export function canvasToPng(project: Project, bg: BackgroundMedia, time: number): Promise<Blob> {
+export async function canvasToPng(project: Project, bg: BackgroundMedia, time: number): Promise<Blob> {
   const { width, height } = project.style;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return Promise.reject(new Error('Cannot create rendering surface.'));
+  await preloadSongInfo(project.songInfo);
   drawFrame(ctx, project, bg, time, { solid: false });
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG export failed'))), 'image/png');

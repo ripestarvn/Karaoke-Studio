@@ -1,61 +1,9 @@
-import { channelInstrument } from './midi';
 import { midiViewOf, type Project, type Style } from '../types';
 
-/** Key range of the tiny keyboard on the channel card (C2 - C7). */
-const KEY_LO = 36;
-const KEY_HI = 96;
 const BLACK = new Set([1, 3, 6, 8, 10]);
-
-const cardScale = (style: Style): number => Math.max(0.4, Math.min(3, style.midiVisScale ?? 1));
+const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const mod12 = (p: number): number => ((p % 12) + 12) % 12;
 const baseScale = (style: Style): number => Math.max(0.4, style.width / 1920);
-
-/* ------------------------------------------------------- MIDI visualizer */
-
-interface VisualizerRow {
-  channel: number;
-  y: number;
-}
-
-export interface VisualizerBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  headH: number;
-  rowH: number;
-  pad: number;
-  /** Left edge and width of the little keyboard on each row. */
-  keyX: number;
-  keyW: number;
-  rows: VisualizerRow[];
-}
-
-/**
- * Where the channel card sits, in project pixels. Position and size come from
- * the project style, so the same card looks the same on 720p and on 4K.
- */
-export function midiVisualizerBox(project: Project): VisualizerBox {
-  const style = project.style;
-  const s = baseScale(style);
-  const scale = cardScale(style);
-  const pad = 12 * s * scale;
-  const headH = 38 * s * scale;
-  const rowH = 32 * s * scale;
-  const gap = 6 * s * scale;
-  const w = 660 * s * scale;
-  const x = style.midiVisX ?? 24 * s;
-  const y = style.midiVisY ?? 24 * s;
-  const channels = [...(project.midi?.channels ?? [])].sort((a, b) => a.channel - b.channel);
-  const rows: VisualizerRow[] = channels.map((c, i) => ({
-    channel: c.channel,
-    y: y + headH + pad + i * (rowH + gap),
-  }));
-  const bodyH = pad * 2 + Math.max(1, channels.length) * (rowH + gap);
-  const h = headH + bodyH + 26 * s * scale;
-  const keyW = w * 0.46;
-  const keyX = x + w - pad - keyW;
-  return { x, y, w, h, headH, rowH, pad, keyX, keyW, rows };
-}
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -79,203 +27,28 @@ function roundRect(
   ctx.closePath();
 }
 
-/** A one-row piano keyboard that lights up the notes sounding right now. */
-function drawKeyStrip(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  accent: string,
-  active: Set<number>,
-  dimmed: boolean,
-): void {
-  const whites = (() => {
-    let n = 0;
-    for (let p = KEY_LO; p <= KEY_HI; p++) if (!BLACK.has(p % 12)) n++;
-    return Math.max(1, n);
-  })();
-  const kw = w / whites;
-  const whiteBefore = (pitch: number): number => {
-    let n = 0;
-    for (let p = KEY_LO; p < pitch; p++) if (!BLACK.has(p % 12)) n++;
-    return n;
-  };
-  ctx.save();
-  ctx.fillStyle = '#101010';
-  ctx.fillRect(x, y, w, h);
-  let i = 0;
-  for (let p = KEY_LO; p <= KEY_HI; p++) {
-    if (BLACK.has(p % 12)) continue;
-    ctx.fillStyle = dimmed ? '#4a4a4a' : active.has(p) ? accent : '#e9e5e5';
-    ctx.fillRect(x + i * kw + 0.5, y, Math.max(1, kw - 1), h);
-    i++;
-  }
-  for (let p = KEY_LO; p <= KEY_HI; p++) {
-    if (!BLACK.has(p % 12)) continue;
-    const kx = x + whiteBefore(p) * kw - kw * 0.32;
-    ctx.fillStyle = dimmed ? '#2a2a2a' : active.has(p) ? accent : '#080808';
-    ctx.fillRect(kx, y, Math.max(1, kw * 0.64), h * 0.62);
-  }
-  ctx.restore();
-}
-
-/** Channel card: one row per MIDI channel, with its instrument and keyboard. */
-export function drawMidiVisualizer(
-  ctx: CanvasRenderingContext2D,
-  project: Project,
-  time: number,
-): void {
-  const midi = project.midi;
-  if (!midi) return;
-  const style = project.style;
-  const s = baseScale(style) * cardScale(style);
-  const box = midiVisualizerBox(project);
-  const { x, y, w, h, headH, rowH, pad, keyX, keyW } = box;
-  const accent = style.midiVisAccent || '#8b0d13';
-  const opacity = Math.max(0.2, Math.min(1, style.midiVisOpacity ?? 1));
-  const font = (size: number, weight = 600) =>
-    `${weight} ${Math.max(8, Math.round(size * s))}px "Segoe UI", Arial, sans-serif`;
-  const muted = midi.muted ?? [];
-
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  ctx.shadowColor = 'rgba(0,0,0,0.55)';
-  ctx.shadowBlur = 18 * s;
-  ctx.shadowOffsetY = 6 * s;
-  roundRect(ctx, x, y, w, h, 10 * s);
-  ctx.fillStyle = '#161012';
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  // Title bar, like the mixer window of the reference app.
-  ctx.save();
-  roundRect(ctx, x, y, w, headH, 10 * s);
-  ctx.clip();
-  ctx.fillStyle = accent;
-  ctx.fillRect(x, y, w, headH);
-  ctx.restore();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = font(18, 700);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('MIDI Visualizer', x + pad, y + headH / 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.7)';
-  ctx.font = font(12, 500);
-  ctx.textAlign = 'right';
-  ctx.fillText('Instruments', x + w - pad, y + headH / 2);
-
-  for (const row of box.rows) {
-    const channel = midi.channels.find((c) => c.channel === row.channel);
-    if (!channel) continue;
-    const isMuted = muted.includes(channel.channel);
-    const active = new Set<number>();
-    let count = 0;
-    for (const note of midi.notes) {
-      if (note.channel !== channel.channel) continue;
-      if (note.start <= time && note.end > time) {
-        active.add(note.pitch);
-        count++;
-      }
-    }
-    const barH = Math.min(rowH * 0.7, (10 + Math.min(4, count) * 7) * s);
-
-    ctx.save();
-    roundRect(ctx, x + pad, row.y, w - pad * 2, rowH, 6 * s);
-    ctx.fillStyle = isMuted ? '#242424' : '#000000';
-    ctx.fill();
-    ctx.strokeStyle = isMuted ? '#444444' : 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = Math.max(1, 1.2 * s);
-    ctx.stroke();
-    ctx.restore();
-
-    const barX = x + pad + 5 * s;
-    ctx.fillStyle = isMuted || count === 0 ? '#4a4a4a' : '#34d6c4';
-    ctx.fillRect(barX, row.y + rowH - 3 * s - barH, 4 * s, barH);
-
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = isMuted ? '#8a8a8a' : 'rgba(255,255,255,0.75)';
-    ctx.font = font(11, 700);
-    ctx.fillText(String(channel.channel + 1), barX + 10 * s, row.y + rowH / 2);
-
-    // Instrument name first: the track name in most Vietnamese .mid files is
-    // the song title, which says nothing about the sound.
-    const label = channelInstrument(channel);
-    ctx.fillStyle = isMuted ? '#8a8a8a' : '#ffffff';
-    ctx.font = font(13, 600);
-    const labelX = barX + 32 * s;
-    let text = label;
-    const room = keyX - labelX - 10 * s;
-    while (text.length > 3 && ctx.measureText(text).width > room) text = text.slice(0, -2);
-    if (text !== label) text += '…';
-    ctx.fillText(text, labelX, row.y + rowH / 2);
-
-    drawKeyStrip(
-      ctx,
-      keyX,
-      row.y + 4 * s,
-      keyW,
-      rowH - 8 * s,
-      isMuted ? '#555555' : accent === '#8b0d13' ? '#ff3caa' : accent,
-      active,
-      isMuted,
-    );
-  }
-
-  const bpm = midi.bpm || 120;
-  const beats = midi.beatsPerBar || 4;
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.font = font(13, 500);
-  ctx.textAlign = 'center';
-  ctx.fillText(`${bpm}BPM · ${beats}/4 · Speed: 100%`, x + w / 2, y + h - 15 * s);
-
-  if (!box.rows.length) {
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.font = font(13, 500);
-    ctx.textAlign = 'left';
-    ctx.fillText('No MIDI channels', x + pad, y + headH + pad + 14 * s);
-  }
-  ctx.restore();
-}
-
-/**
- * Hit test for the channel card, in project pixels. Returns the channel the
- * point lands on, so a click in the preview mutes or unmutes that channel.
- */
-export function midiVisualizerHit(project: Project, x: number, y: number): number | null {
-  if (!project.midi) return null;
-  const box = midiVisualizerBox(project);
-  if (x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h) return null;
-  for (const row of box.rows) {
-    if (y >= row.y && y <= row.y + box.rowH) return row.channel;
-  }
-  return null;
-}
-
 /* ------------------------------------------------------------ piano roll */
 
 /** Frame of the piano roll, in project pixels. */
 export function pianoRollBox(project: Project): GuideRect {
   const style = project.style;
   const x = style.midiRollX ?? Math.round(style.width * 0.05);
-  const y = style.midiRollY ?? Math.round(style.height * 0.57);
+  const y = style.midiRollY ?? Math.round(style.height * 0.03);
   const w = style.midiRollW ?? Math.round(style.width * 0.9);
-  const h = style.midiRollH ?? Math.round(style.height * 0.28);
+  const h = style.midiRollH ?? Math.round(style.height * 0.5);
   return { x, y, w: Math.max(160, w), h: Math.max(80, h) };
 }
 
 /** One fixed colour per MIDI channel, so an instrument keeps its colour. */
-export function channelColour(channel: number): string {
+export function channelColour(channel: number, light = 58, sat = 80): string {
   const hue = (channel * 47 + 8) % 360;
-  return `hsl(${hue}, 78%, 60%)`;
+  return `hsl(${hue}, ${sat}%, ${light}%)`;
 }
 
 /**
- * Scrolling piano roll of every unmuted channel: time runs left to right, one
- * row per semitone, and each instrument gets its own colour.
+ * Falling piano roll of every unmuted channel, in the style of a piano video:
+ * the keyboard sits along the bottom, notes fall toward it from above, each
+ * instrument keeps its own colour, and the keys light up while a note sounds.
  */
 export function drawPianoRoll(
   ctx: CanvasRenderingContext2D,
@@ -292,37 +65,63 @@ export function drawPianoRoll(
   const s = baseScale(style);
   const box = pianoRollBox(project);
   const opacity = Math.max(0.15, Math.min(1, style.midiRollOpacity ?? 1));
-  const seconds = Math.max(2, Math.min(30, style.midiRollSeconds ?? 8));
-  const headX = box.x + box.w * 0.18;
-  const pxPerSec = (box.x + box.w - headX) / seconds;
+  const seconds = Math.max(2, Math.min(30, style.midiRollSeconds ?? 4));
 
-  let lo = 127;
-  let hi = 0;
+  // Keyboard along the bottom, falling zone above it.
+  const kbH = Math.max(16 * s, Math.min(box.h * 0.24, 150 * s));
+  const kbTop = box.y + box.h - kbH;
+  const fallTop = box.y;
+  const fallH = Math.max(1, kbTop - fallTop);
+  const pxPerSec = fallH / seconds;
+  const yAt = (t: number): number => kbTop - (t - time) * pxPerSec;
+
+  // Pitch range follows the notes, rounded to octaves and at least two octaves.
+  let minPitch = 127;
+  let maxPitch = 0;
   for (const n of notes) {
-    if (n.pitch < lo) lo = n.pitch;
-    if (n.pitch > hi) hi = n.pitch;
+    if (n.pitch < minPitch) minPitch = n.pitch;
+    if (n.pitch > maxPitch) maxPitch = n.pitch;
   }
-  lo -= 2;
-  hi += 2;
-  if (hi - lo < 12) {
-    const middle = (hi + lo) / 2;
-    lo = Math.round(middle - 6);
-    hi = Math.round(middle + 6);
+  let lo = Math.max(0, Math.floor((minPitch - 2) / 12) * 12);
+  let hi = Math.min(127, Math.floor((maxPitch + 2) / 12) * 12 + 11);
+  while (hi - lo < 23) {
+    if (hi < 127) hi = Math.min(127, hi + 12);
+    else lo = Math.max(0, lo - 12);
   }
-  const span = Math.max(1, hi - lo);
-  const rowH = box.h / span;
-  const noteY = (pitch: number): number => box.y + (hi - pitch) * rowH;
+
+  const whites: number[] = [];
+  for (let p = lo; p <= hi; p++) if (!BLACK.has(mod12(p))) whites.push(p);
+  const kw = box.w / Math.max(1, whites.length);
+  const whiteBefore = (p: number): number => {
+    let n = 0;
+    for (let q = lo; q < p; q++) if (!BLACK.has(mod12(q))) n++;
+    return n;
+  };
+  const keyCenter = (p: number): number =>
+    BLACK.has(mod12(p))
+      ? box.x + whiteBefore(p) * kw
+      : box.x + (whiteBefore(p) + 0.5) * kw;
+  const noteWidth = (p: number): number =>
+    Math.max(2 * s, (BLACK.has(mod12(p)) ? kw * 0.62 : kw * 0.86));
+
+  // Pitch that is sounding right now, with the colour of its channel.
+  const active = new Map<number, string>();
+  for (const note of notes) {
+    if (note.start <= time && note.end > time) {
+      active.set(note.pitch, channelColour(note.channel, 62, 90));
+    }
+  }
 
   ctx.save();
   ctx.globalAlpha = opacity;
 
-  // Panel, with the same soft shadow as the channel card.
+  // Dark panel with the same soft shadow as the rest of the overlays.
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.55)';
   ctx.shadowBlur = 18 * s;
   ctx.shadowOffsetY = 6 * s;
   roundRect(ctx, box.x, box.y, box.w, box.h, 10 * s);
-  ctx.fillStyle = '#0c0a10';
+  ctx.fillStyle = '#050507';
   ctx.fill();
   ctx.restore();
 
@@ -330,55 +129,139 @@ export function drawPianoRoll(
   roundRect(ctx, box.x, box.y, box.w, box.h, 10 * s);
   ctx.clip();
 
-  // A darker band on every black key row, like a real piano roll.
-  for (let pitch = lo; pitch <= hi; pitch++) {
-    if (!BLACK.has(((pitch % 12) + 12) % 12)) continue;
-    ctx.fillStyle = 'rgba(255,255,255,0.045)';
-    ctx.fillRect(box.x, noteY(pitch), box.w, rowH);
-  }
-  // Beat lines, so the roll reads as music and not just bars.
   const bpm = midi.bpm || 120;
   const beat = 60 / Math.max(20, bpm);
-  const from = time - (headX - box.x) / pxPerSec;
-  const to = time + seconds;
-  const first = Math.ceil(from / beat) * beat;
-  for (let t = first; t <= to; t += beat) {
-    const x = headX + (t - time) * pxPerSec;
-    if (x < box.x || x > box.x + box.w) continue;
-    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  const beatsPerBar = midi.beatsPerBar || 4;
+  const bar = beat * beatsPerBar;
+
+  // Vertical guides at the octave lines, so the pitch columns read clearly.
+  for (let p = lo; p <= hi; p++) {
+    if (mod12(p) !== 0) continue;
+    const gx = box.x + whiteBefore(p) * kw;
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
     ctx.lineWidth = Math.max(1, 1 * s);
     ctx.beginPath();
-    ctx.moveTo(x, box.y);
-    ctx.lineTo(x, box.y + box.h);
+    ctx.moveTo(gx, fallTop);
+    ctx.lineTo(gx, kbTop);
     ctx.stroke();
   }
 
-  const noteH = Math.max(2, rowH * 0.82);
-  for (const note of notes) {
-    const startX = headX + (note.start - time) * pxPerSec;
-    const endX = headX + (note.end - time) * pxPerSec;
-    if (endX < box.x || startX > box.x + box.w) continue;
-    const x0 = Math.max(box.x, startX);
-    const x1 = Math.min(box.x + box.w, endX);
-    if (x1 - x0 < 1.5) continue;
-    const y = noteY(note.pitch) + (rowH - noteH) / 2;
-    roundRect(ctx, x0, y, x1 - x0, noteH, noteH / 2);
-    ctx.fillStyle = channelColour(note.channel);
-    ctx.fill();
-    if (note.start <= time && note.end > time) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.lineWidth = Math.max(1, 1.4 * s);
-      ctx.stroke();
+  // Time grid: bars are brighter and carry their number, beats are faint.
+  const endTime = time + seconds;
+  for (let t = Math.ceil(time / beat - 1e-6) * beat; t <= endTime; t += beat) {
+    const y = yAt(t);
+    if (y < fallTop || y > kbTop) continue;
+    const isBar = Math.abs(t / bar - Math.round(t / bar)) < 1e-4;
+    ctx.strokeStyle = isBar ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = Math.max(1, (isBar ? 1.6 : 1) * s);
+    ctx.beginPath();
+    ctx.moveTo(box.x, y);
+    ctx.lineTo(box.x + box.w, y);
+    ctx.stroke();
+    if (isBar) {
+      const num = Math.round(t / bar) + 1;
+      const fs = Math.max(8, Math.round(13 * s));
+      ctx.font = `600 ${fs}px "Segoe UI", Arial, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillText(String(num), box.x + 6 * s, y - 4 * s);
     }
   }
 
-  // Playhead, drawn last so the notes pass under it.
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = Math.max(1.5, 2 * s);
+  // Keyboard: white keys first, then the shorter black keys on top.
+  ctx.fillStyle = '#0b0d10';
+  ctx.fillRect(box.x, kbTop, box.w, kbH);
+  const keyGap = Math.max(0.6, 1 * s);
+  for (const p of whites) {
+    const kx = box.x + whiteBefore(p) * kw;
+    const lit = active.get(p);
+    ctx.fillStyle = lit ?? '#dfe3e7';
+    ctx.fillRect(kx, kbTop, Math.max(1, kw - keyGap), kbH);
+    if (!lit) {
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
+      ctx.fillRect(kx, kbTop + kbH * 0.86, Math.max(1, kw - keyGap), kbH * 0.14);
+    }
+  }
+  const blackH = kbH * 0.62;
+  const blackW = Math.max(1, kw * 0.62);
+  for (let p = lo; p <= hi; p++) {
+    if (!BLACK.has(mod12(p))) continue;
+    const kx = keyCenter(p) - blackW / 2;
+    const lit = active.get(p);
+    ctx.fillStyle = lit ?? '#0a0c0f';
+    ctx.fillRect(kx, kbTop, blackW, blackH);
+  }
+  // Bright rim on the top edge of the keyboard.
+  ctx.save();
+  ctx.shadowColor = 'rgba(130, 200, 255, 0.9)';
+  ctx.shadowBlur = 12 * s;
+  ctx.fillStyle = 'rgba(200, 230, 255, 0.85)';
+  ctx.fillRect(box.x, kbTop - 1.5 * s, box.w, 2.5 * s);
+  ctx.restore();
+
+  // Notes that are sounding right now run over the keyboard, like a held key.
+  for (const note of notes) {
+    if (!(note.start <= time && note.end > time)) continue;
+    const botY = Math.min(box.y + box.h, yAt(note.start));
+    if (botY <= kbTop) continue;
+    const cx = keyCenter(note.pitch);
+    const nw = noteWidth(note.pitch);
+    const colour = channelColour(note.channel, 62, 90);
+    ctx.save();
+    ctx.shadowColor = colour;
+    ctx.shadowBlur = 16 * s;
+    ctx.globalAlpha = opacity * 0.8;
+    roundRect(ctx, cx - nw / 2, kbTop - 1, nw, botY - kbTop + 1, Math.min(nw * 0.3, 5 * s));
+    ctx.fillStyle = colour;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Falling notes, clipped to the zone above the keyboard.
+  ctx.save();
   ctx.beginPath();
-  ctx.moveTo(headX, box.y);
-  ctx.lineTo(headX, box.y + box.h);
-  ctx.stroke();
+  ctx.rect(box.x, fallTop, box.w, fallH);
+  ctx.clip();
+  for (const note of notes) {
+    const topY = yAt(note.end);
+    const botY = yAt(note.start);
+    if (botY < fallTop || topY > kbTop) continue;
+    const isActive = note.start <= time && note.end > time;
+    const cx = keyCenter(note.pitch);
+    const nw = noteWidth(note.pitch);
+    const colour = channelColour(note.channel, isActive ? 68 : 58, isActive ? 90 : 80);
+    const y0 = Math.max(fallTop, topY);
+    const y1 = Math.min(kbTop, botY);
+    const h = y1 - y0;
+    if (h < 1) continue;
+
+    ctx.save();
+    ctx.shadowColor = colour;
+    ctx.shadowBlur = (isActive ? 18 : 9) * s;
+    roundRect(ctx, cx - nw / 2, y0, nw, h, Math.min(nw * 0.32, 6 * s));
+    ctx.fillStyle = colour;
+    ctx.fill();
+    ctx.restore();
+
+    // Note name near the bottom of the note, like the reference visual.
+    const fs = Math.min(nw * 0.62, 13 * s);
+    const name = NOTE_NAMES[mod12(note.pitch)];
+    if (fs >= 7 * s && nw * 0.95 >= fs * 0.62 && h > fs * 1.3) {
+      ctx.font = `700 ${Math.max(7, Math.round(fs))}px "Segoe UI", Arial, sans-serif`;
+      if (ctx.measureText(name).width <= nw * 0.95) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        const ty = y1 - Math.max(3 * s, fs * 0.28);
+        ctx.lineWidth = Math.max(1, 2 * s);
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.strokeText(name, cx, ty);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(name, cx, ty);
+      }
+    }
+  }
+  ctx.restore();
 
   ctx.restore();
   ctx.strokeStyle = 'rgba(255,255,255,0.18)';
@@ -401,8 +284,7 @@ export interface GuideRect {
 export function noteGuideRect(project: Project): GuideRect {
   const style = project.style;
   const view = midiViewOf(style);
-  const card =
-    view === 'channels' ? midiVisualizerBox(project) : view === 'pianoRoll' ? pianoRollBox(project) : null;
+  const card = view === 'pianoRoll' ? pianoRollBox(project) : null;
   let x = style.guideX ?? Math.round(style.width * 0.04);
   const y = style.guideY ?? Math.round(style.height * 0.04);
   const w = style.guideW ?? Math.round(style.width * 0.92);

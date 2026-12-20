@@ -1,8 +1,9 @@
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import type { AudioEngine } from '../lib/audioEngine';
-import { rowOf, type Line, type LyricRow, type Project } from '../types';
+import { rowOf, type Line, type LyricRow, type Project, type StructurePart } from '../types';
 import { clamp, formatTime } from '../lib/utils';
 import { channelInstrument } from '../lib/midi';
+import { tagImage, tagLabel } from '../lib/songInfo';
 
 interface Props {
   project: Project;
@@ -18,6 +19,10 @@ interface Props {
   onGenerateWords: () => void;
   /** Channel shown in the melody overlay when a MIDI / KAR file was imported. */
   onMidiChannel?: (channel: number) => void;
+  /** Double-click on a syllable cell: edit its text. */
+  onEditWord?: (lineId: string, wordIndex: number) => void;
+  /** Drag or trim a structure part on the structure track. */
+  onUpdateParts?: (parts: StructurePart[]) => void;
 }
 
 type DragMode = 'move' | 'resize-l' | 'resize-r' | 'seek';
@@ -30,11 +35,16 @@ interface DragState {
   end: number;
   /** Scrubbing while the track was playing: start it again on release. */
   resume?: boolean;
+  /** A lyric line or a structure part is being dragged. */
+  kind?: 'line' | 'part';
 }
 
 const RULER = 26;
 const WAVE_H = 76;
-const TRACK_Y = RULER + WAVE_H + 6;
+/** Structure track: the tagged parts of the song, like clips in an editor. */
+const STRUCT_Y = RULER + WAVE_H + 6;
+const STRUCT_H = 34;
+const TRACK_Y = STRUCT_Y + STRUCT_H + 6;
 const TRACK_H = 36;
 const EDGE = 6;
 /** Syllable row under each lyric block, like the word track in Sayatoo. */
@@ -178,6 +188,48 @@ export const Timeline = memo(function Timeline(props: Props) {
       // Track lanes
       ctx.fillStyle = '#232327';
       ctx.fillRect(0, RULER + WAVE_H, w, H - RULER - WAVE_H);
+
+      // Structure track: one block per part, draggable and trimmable.
+      ctx.fillStyle = '#211c26';
+      ctx.fillRect(0, STRUCT_Y - 3, w, STRUCT_H + 6);
+      ctx.fillStyle = '#4b3f5e';
+      ctx.fillRect(0, STRUCT_Y - 3, w, 1);
+      {
+        const parts = p.project.songInfo?.parts ?? [];
+        if (!parts.length) {
+          ctx.fillStyle = '#6a6a73';
+          ctx.font = '11px "Segoe UI", Arial, sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('Structure — add parts in Tools → Song info & structure…', 8, STRUCT_Y + STRUCT_H / 2);
+        }
+        for (const part of parts) {
+          const x1 = (part.start - sc) * pps;
+          const x2 = (part.end - sc) * pps;
+          if (x2 < -4 || x1 > w + 4) continue;
+          const bw = Math.max(4, x2 - x1);
+          const hovered = hoverRef.current?.id === part.id;
+          ctx.fillStyle = hovered ? '#e6a4f2' : '#d78ce6';
+          ctx.fillRect(x1, STRUCT_Y, bw, STRUCT_H);
+          ctx.strokeStyle = hovered ? '#ffffff' : '#f0bdf8';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x1 + 0.5, STRUCT_Y + 0.5, Math.max(1, bw - 1), STRUCT_H - 1);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x1 + 1, STRUCT_Y, Math.max(0, bw - 2), STRUCT_H);
+          ctx.clip();
+          const img = tagImage(part.tag);
+          let tx = x1 + 5;
+          if (img && bw > 22) {
+            ctx.drawImage(img, x1 + 4, STRUCT_Y + (STRUCT_H - 16) / 2, 16, 16);
+            tx = x1 + 24;
+          }
+          ctx.fillStyle = '#2a1030';
+          ctx.font = '600 11px "Segoe UI", Arial, sans-serif';
+          ctx.textBaseline = 'middle';
+          if (bw > 30) ctx.fillText(tagLabel(part.tag), tx, STRUCT_Y + STRUCT_H / 2 + 0.5);
+          ctx.restore();
+        }
+      }
       for (const row of ROWS) {
         ctx.fillStyle = row === 0 ? '#202024' : '#26212c';
         ctx.fillRect(0, laneTop(row) - 3, w, ROW_STEP - LANE_GAP + 3);
@@ -349,7 +401,7 @@ export const Timeline = memo(function Timeline(props: Props) {
 
   /* ------------------------------------------------------------ pointer */
 
-  const posFromEvent = (e: ReactPointerEvent) => {
+  const posFromEvent = (e: { clientX: number; clientY: number }) => {
     const rect = canvasRef.current!.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -380,10 +432,28 @@ export const Timeline = memo(function Timeline(props: Props) {
       const line = lines[i];
       if (rowOf(line) !== row) continue;
       if (line.words.length < 2) continue;
-      for (const word of line.words) {
+      for (let wi = 0; wi < line.words.length; wi++) {
+        const word = line.words[wi];
         const x1 = (word.start - sc) * pps;
         const x2 = (word.end - sc) * pps;
-        if (x >= x1 && x <= x2) return { line, word };
+        if (x >= x1 && x <= x2) return { line, word, index: wi };
+      }
+    }
+    return null;
+  };
+
+  const hitPart = (x: number, y: number) => {
+    if (y < STRUCT_Y || y > STRUCT_Y + STRUCT_H) return null;
+    const { pxPerSec: pps, scroll: sc } = viewRef.current;
+    const parts = propsRef.current.project.songInfo?.parts ?? [];
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const part = parts[i];
+      const x1 = (part.start - sc) * pps;
+      const x2 = (part.end - sc) * pps;
+      if (x >= x1 && x <= x2) {
+        if (x - x1 < EDGE) return { part, zone: 'resize-l' as const };
+        if (x2 - x < EDGE) return { part, zone: 'resize-r' as const };
+        return { part, zone: 'move' as const };
       }
     }
     return null;
@@ -423,6 +493,19 @@ export const Timeline = memo(function Timeline(props: Props) {
       return;
     }
     const { x } = posFromEvent(e);
+    // Structure track: drag a part to retime it, drag its edges to trim.
+    const partHit = hitPart(x, y);
+    if (partHit) {
+      dragRef.current = {
+        kind: 'part',
+        mode: partHit.zone,
+        id: partHit.part.id,
+        grab: time - partHit.part.start,
+        start: partHit.part.start,
+        end: partHit.part.end,
+      };
+      return;
+    }
     // Clicking a syllable cell jumps straight to that syllable.
     const wordHit = hitWord(x, y);
     if (wordHit) {
@@ -435,6 +518,7 @@ export const Timeline = memo(function Timeline(props: Props) {
     if (hit) {
       propsRef.current.onSelect(hit.line.id);
       dragRef.current = {
+        kind: 'line',
         mode: hit.zone,
         id: hit.line.id,
         grab: time - hit.line.start,
@@ -454,11 +538,16 @@ export const Timeline = memo(function Timeline(props: Props) {
     const { x, y, time } = posFromEvent(e);
     const drag = dragRef.current;
     if (!drag) {
-      const hit = hitTest(x, y);
-      hoverRef.current = hit ? { id: hit.line.id, zone: hit.zone } : null;
+      const partHit = hitPart(x, y);
+      if (partHit) hoverRef.current = { id: partHit.part.id, zone: partHit.zone };
+      else {
+        const hit = hitTest(x, y);
+        hoverRef.current = hit ? { id: hit.line.id, zone: hit.zone } : null;
+      }
       const canvas = canvasRef.current;
       if (canvas) {
         const overWord = hitWord(x, y);
+        const hit = partHit ?? hitTest(x, y);
         canvas.style.cursor = overWord ? 'pointer' : hit ? (hit.zone === 'move' ? 'grab' : 'ew-resize') : 'default';
       }
       return;
@@ -468,6 +557,23 @@ export const Timeline = memo(function Timeline(props: Props) {
       return;
     }
     if (!drag.id) return;
+    if (drag.kind === 'part') {
+      const parts = propsRef.current.project.songInfo?.parts;
+      const part = parts?.find((pt) => pt.id === drag.id);
+      if (!parts || !part) return;
+      let next: StructurePart;
+      if (drag.mode === 'move') {
+        const dur = drag.end - drag.start;
+        const start = Math.max(0, time - drag.grab);
+        next = { ...part, start, end: start + dur };
+      } else if (drag.mode === 'resize-l') {
+        next = { ...part, start: clamp(time, 0, part.end - 0.1) };
+      } else {
+        next = { ...part, end: Math.max(part.start + 0.1, time) };
+      }
+      propsRef.current.onUpdateParts?.(parts.map((pt) => (pt.id === part.id ? next : pt)));
+      return;
+    }
     const line = propsRef.current.project.lines.find((l) => l.id === drag!.id);
     if (!line) return;
 
@@ -579,7 +685,7 @@ export const Timeline = memo(function Timeline(props: Props) {
             </select>
           </>
         )}
-        <span className="tl-hint">Drag blocks to retime · edges to trim · wheel to zoom</span>
+        <span className="tl-hint">Drag blocks or structure parts to retime · edges to trim · wheel to zoom · double-click a syllable to edit</span>
       </div>
       <div className="tl-canvas-wrap" ref={wrapRef}>
         <canvas
@@ -589,7 +695,13 @@ export const Timeline = memo(function Timeline(props: Props) {
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           onWheel={onWheel}
-          onDoubleClick={() => {
+          onDoubleClick={(e) => {
+            const { x, y } = posFromEvent(e);
+            const wordHit = hitWord(x, y);
+            if (wordHit && propsRef.current.onEditWord) {
+              propsRef.current.onEditWord(wordHit.line.id, wordHit.index);
+              return;
+            }
             const id = propsRef.current.selectedId;
             const line = propsRef.current.project.lines.find((l) => l.id === id);
             if (line) propsRef.current.onSeek(line.start);

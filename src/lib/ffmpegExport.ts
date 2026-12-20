@@ -1,4 +1,5 @@
 import { drawFrame } from './renderer';
+import { preloadSongInfo } from './songInfo';
 import type { AudioEngine } from './audioEngine';
 import type { BackgroundMedia, Project } from '../types';
 
@@ -14,6 +15,8 @@ interface RenderStartOptions {
   height: number;
   fps: number;
   suggestedName: string;
+  /** mp4, mov, mkv or webm. */
+  format?: string;
   audio?: string;
   audioExt?: string;
 }
@@ -38,6 +41,12 @@ export interface FfmpegRenderOptions {
   /** data: URL of the imported audio, or '' for a silent render. */
   audioDataUrl: string;
   suggestedName: string;
+  /** Output frame size in pixels. */
+  width: number;
+  height: number;
+  fps: number;
+  /** Output file extension: mp4, mov, mkv or webm. */
+  format: string;
   onProgress?: (ratio: number) => void;
   signal?: { cancelled: boolean };
 }
@@ -194,8 +203,10 @@ export async function renderVideoFfmpeg(
   if (!project.lines.length) throw new Error('Add lyrics before rendering a video.');
 
   const duration = Math.max(0.2, engine.duration);
-  const fps = 30;
-  const { width, height } = project.style;
+  const fps = Math.max(1, Math.round(options.fps || 30));
+  const width = Math.max(16, Math.round(options.width));
+  const height = Math.max(16, Math.round(options.height));
+  const scale = width / project.style.width;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -207,6 +218,7 @@ export async function renderVideoFfmpeg(
     width,
     height,
     fps,
+    format: options.format,
     suggestedName: options.suggestedName,
     audio: audio?.base64,
     audioExt: audio?.ext,
@@ -222,6 +234,8 @@ export async function renderVideoFfmpeg(
   const renderVideo = await openRenderVideo(bg);
   const frameBg: BackgroundMedia = renderVideo ? { ...bg, video: renderVideo } : bg;
 
+  await preloadSongInfo(project.songInfo);
+
   try {
     const total = Math.max(1, Math.round(duration * fps));
     for (let i = 0; i < total; i++) {
@@ -231,7 +245,7 @@ export async function renderVideoFfmpeg(
       }
       const time = Math.min(duration, i / fps);
       if (renderVideo) await seekVideo(renderVideo, time);
-      drawFrame(ctx, project, frameBg, time, { solid: true });
+      drawFrame(ctx, project, frameBg, time, { solid: true, scale });
       // Raw pixels keep the browser out of the encoding path and are not affected
       // by the throttling Chromium applies to canvas encoders in background tabs.
       const image = ctx.getImageData(0, 0, width, height);

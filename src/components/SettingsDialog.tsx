@@ -229,7 +229,6 @@ export function SettingsDialog({
                 onChange={(e) => onSettings({ midiView: e.target.value as MidiView })}
               >
                 <option value="off">off</option>
-                <option value="channels">channel card</option>
                 <option value="pianoRoll">piano roll</option>
               </select>
             </Setting>
@@ -244,13 +243,12 @@ export function SettingsDialog({
               </label>
             </Setting>
             <div className="muted">
-              The pitch guide and the piano roll go into the video; the channel card stays a preview
-              control unless the project asks for it. Position, size, colour and opacity are in the
-              Effects tab.
+              The pitch guide and the falling piano roll go into the video. Position, size and
+              opacity are in the Effects tab.
             </div>
             <div className="muted">
-              In the preview, click a channel row on the card to mute or unmute that channel. Rows show
-              the instrument name from the MIDI program, not the track name.
+              Mute a channel in the MIDI visualizer section of the Effects tab. The buttons show the
+              instrument name from the MIDI program, not the track name.
             </div>
           </details>
         </div>

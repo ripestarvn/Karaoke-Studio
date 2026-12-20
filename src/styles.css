@@ -377,6 +377,17 @@ button.mini {
   cursor: pointer;
 }
 button.mini:hover { background: var(--border); }
+button.mini.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.mute-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
 
 /* ------------------------------------------------------------- timeline */
 
@@ -462,6 +473,19 @@ button.mini:hover { background: var(--border); }
   overflow: hidden;
 }
 .progress > div { height: 100%; background: var(--accent); transition: width 0.2s linear; }
+.export-percent {
+  font-size: 40px;
+  font-weight: 700;
+  margin: 14px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.export-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 kbd {
   background: var(--panel-2);
   border: 1px solid var(--border);
@@ -1406,4 +1430,44 @@ kbd {
   .welcome-brand h1 { font-size: 18px; }
   .welcome-projects { border-left: 1px solid var(--border-soft); border-top: none; }
   .project-card { padding: 7px 9px; }
+}
+
+/* ------------------------------------------------------- song info dialog */
+
+.songinfo-dialog .body { gap: 8px; }
+.songinfo-cover { gap: 8px; }
+.songinfo-cover img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.songinfo-cover .cover-empty {
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+}
+.songinfo-dialog .row { display: flex; gap: 12px; align-items: center; }
+.struct-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.struct-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 76px 76px 26px 26px 26px;
+  gap: 4px;
+  align-items: center;
+}
+.struct-row input, .struct-row select { width: 100%; }
+.struct-row button.mini { padding: 2px 0; }
+.struct-thumb {
+  width: 46px;
+  height: 26px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 3px;
 }

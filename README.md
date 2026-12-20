@@ -292,6 +292,11 @@ Thư mục `release/win-unpacked/` chứa bản đã giải nén nếu muốn ch
   sau đó chép file MP3 kết quả sang Downloads và xoá thư mục tạm. Model MDX-Net cổ điển vẫn chạy
   trong tiến trình Electron bằng `onnxruntime-node`.
 
+### Giấy phép
+
+Dự án phát hành theo **GNU General Public License v3.0 (GPL-3.0)**. Xem file [LICENSE](LICENSE)
+để đọc toàn bộ nội dung giấy phép.
+
 ---
 
 ## English
@@ -600,3 +605,8 @@ elsewhere.
   `UVR_CLI.exe separate --method <method> --model <name> --defaults --format MP3 --set mp3_bit_set=320k --output <temp folder> <file>`,
   copies the resulting MP3 files to Downloads and removes the temp folder. Classic MDX-Net models
   still run inside the Electron process with `onnxruntime-node`.
+
+### License
+
+This project is released under the **GNU General Public License v3.0 (GPL-3.0)**. See the
+[LICENSE](LICENSE) file for the full license text.
